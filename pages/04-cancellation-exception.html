@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="彻底攻克协程最易踩坑的容错内核：协作式取消原语、CancellationException 静默规则、双向异常传播机制、SupervisorJob vs supervisorScope 隔离边界、CEH 生效 3 铁律与 async 根/子协程差异，内置交互式异常与取消传播模拟器。" />
+  <title>模块四：协作式取消、双向异常传播与 Supervisor 隔离状态机 · Kotlin Coroutines 详解</title>
+  <link rel="stylesheet" href="../assets/styles.css" />
+</head>
+<body data-base="..">
+  <div id="reading-progress" aria-hidden="true"></div>
+
+  <header class="top-header">
+    <div class="header-left">
+      <button id="menu-btn" class="menu-btn" aria-label="打开目录">☰</button>
+      <a class="brand" href="../index.html">
+        <span>Kotlin Coroutines 详解</span>
+        <span class="brand-badge">kotlinx.coroutines 1.9 专家版</span>
+      </a>
+      <nav class="header-nav" aria-label="模块导航">
+        <a href="../index.html" class="">首页总览</a>
+        <a href="../pages/01-basics-structured.html" class="">01 基础与结构化并发</a>
+        <a href="../pages/02-suspend-cps.html" class="">02 挂起与 CPS 状态机</a>
+        <a href="../pages/03-dispatchers-scheduler.html" class="">03 调度器与线程池引擎</a>
+        <a href="../pages/04-cancellation-exception.html" class="active">04 取消与异常传播机制</a>
+        <a href="../pages/05-flow-channel.html" class="">05 Flow 热流与 Channel</a>
+        <a href="../pages/06-android-perf-pitfalls.html" class="">06 Android 调优与 Top 18 坑</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="全站搜索">
+        <span>🔍 <span class="search-text">全站搜索源码 / 踩坑...</span></span>
+        <span class="search-kbd">⌘K</span>
+      </button>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换主题">🌙 暗黑</button>
+    </div>
+  </header>
+
+  <div id="sidebar-overlay" class="sidebar-overlay"></div>
+
+  <div class="layout" id="top">
+    <aside id="sidebar" class="sidebar" aria-label="模块与本页目录">
+      <div class="sidebar-section-title">
+        <span>全书模块切换</span>
+        <span>6 篇</span>
+      </div>
+      <ul class="module-nav-list">
+        <li><a class="module-nav-link" href="../index.html"><span class="mod-num">🏠</span><span>返回手册首页总览</span></a></li>
+        <li><a class="module-nav-link " href="./01-basics-structured.html"><span class="mod-num">01</span><span>基础与结构化并发</span></a></li>
+        <li><a class="module-nav-link " href="./02-suspend-cps.html"><span class="mod-num">02</span><span>挂起与 CPS 状态机</span></a></li>
+        <li><a class="module-nav-link " href="./03-dispatchers-scheduler.html"><span class="mod-num">03</span><span>调度器与线程池引擎</span></a></li>
+        <li><a class="module-nav-link current" href="./04-cancellation-exception.html"><span class="mod-num">04</span><span>取消与异常传播机制</span></a></li>
+        <li><a class="module-nav-link " href="./05-flow-channel.html"><span class="mod-num">05</span><span>Flow 热流与 Channel</span></a></li>
+        <li><a class="module-nav-link " href="./06-android-perf-pitfalls.html"><span class="mod-num">06</span><span>Android 调优与 Top 18 坑</span></a></li>
+      </ul>
+      <div class="sidebar-section-title">
+        <span>本页大纲</span>
+        <span>模块 04</span>
+      </div>
+      <ul class="toc-list">
+        <li><a class="toc-link level-h2" href="#sec-4-1">4.1 协作式取消（Cooperative Cancellation）与 Job 生命周期状态机</a></li>
+        <li><a class="toc-link level-h3" href="#sec-4-1-primitives">四大协作式取消检查原语对比</a></li>
+        <li><a class="toc-link level-h3" href="#sec-4-1-noncancellable">finally 挂起清理与 withTimeoutOrNull 规范</a></li>
+        <li><a class="toc-link level-h2" href="#sec-4-2">4.2 CancellationException 静默规则与“吞取消”致命反模式</a></li>
+        <li><a class="toc-link level-h2" href="#sec-4-3">4.3 双向异常传播机制与 SupervisorJob / supervisorScope 隔离边界</a></li>
+        <li><a class="toc-link level-h3" href="#sec-4-3-pitfall">经典致命误用：为什么 launch(SupervisorJob()) 完全无法隔离兄弟协程？</a></li>
+        <li><a class="toc-link level-h2" href="#sec-4-4">4.4 CoroutineExceptionHandler (CEH) 生效 3 铁律与 async 根/子差异</a></li>
+        <li><a class="toc-link level-h3" href="#sec-4-4-async">最隐蔽的陷阱：async 根协程 vs 子协程异常行为对比</a></li>
+        <li><a class="toc-link level-h2" href="#sec-4-5">4.5 交互式实验室：协程异常与取消传播模拟器</a></li>
+      </ul>
+    </aside>
+
+    <main class="main-content">
+      <div class="content-container">
+        <div class="breadcrumb">
+          <a href="../index.html">🏠 首页总览</a>
+          <span>/</span>
+          <span>模块 04 · 取消与异常传播机制</span>
+        </div>
+
+        <section class="hero module-hero">
+          <div class="hero-tags">
+            <span class="hero-tag">PART 04 · 容错内核 (~16%)</span>
+            <span class="hero-tag">Kotlin 2.0</span><span class="hero-tag">kotlinx.coroutines 1.9</span>
+          </div>
+          <h1>模块四：协作式取消、双向异常传播与 Supervisor 隔离状态机</h1>
+          <p class="hero-desc">彻底攻克协程最易踩坑的容错内核：协作式取消原语、CancellationException 静默规则、双向异常传播机制、SupervisorJob vs supervisorScope 隔离边界、CEH 生效 3 铁律与 async 根/子协程差异，内置交互式异常与取消传播模拟器。</p>
+        </section>
+
+<section class="doc-section" id="sec-4-1">
+  <h2>4.1 协作式取消（Cooperative Cancellation）与 Job 生命周期状态机</h2>
+  <p>Kotlin 协程的取消机制完全是<strong>协作式（Cooperative）</strong>的：调用 <code>job.cancel()</code> 并不会像已废弃的 <code>Thread.stop()</code> 那样粗暴杀掉正在执行的线程，而是仅仅把 <code>Job</code> 的内部状态切换为 <code>Cancelling</code>。如果协程体内部在埋头跑纯 CPU 密集计算且<strong>从未检查取消状态</strong>，这个协程会一直跑到自然结束，彻底无视取消指令！</p>
+
+  <h3 id="sec-4-1-primitives">四大协作式取消检查原语对比</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>检查原语</th>
+          <th>是否挂起</th>
+          <th>取消时行为</th>
+          <th>性能开销与最佳使用场景</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>while (isActive)</code></td>
+          <td>否</td>
+          <td>返回 <code>false</code>，优雅退出循环（不抛异常）</td>
+          <td>极低（读一次 volatile 状态）；适合轮询循环、希望循环结束后直接执行收尾逻辑的场景</td>
+        </tr>
+        <tr>
+          <td><code>ensureActive()</code></td>
+          <td>否</td>
+          <td>若非活跃状态立刻抛出 <code>CancellationException</code></td>
+          <td>极低；适合大循环内部快速响应取消并中止后续计算</td>
+        </tr>
+        <tr>
+          <td><code>yield()</code></td>
+          <td><strong>是</strong></td>
+          <td>先检查取消（抛异常），再主动让出当前线程给同线程池其他协程</td>
+          <td>中等（触发一次重新调度）；适合单线程/受限线程池中长时间 CPU 计算防止其他协程饥饿</td>
+        </tr>
+        <tr>
+          <td>标准库挂起函数（<code>delay</code> / <code>withContext</code> / <code>await</code>）</td>
+          <td><strong>是</strong></td>
+          <td>内部自动检查 <code>CancellableContinuation</code> 并抛 <code>CancellationException</code></td>
+          <td>所有 <code>kotlinx.coroutines</code> 内置挂起函数默认均支持取消，无需手动加检查</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="sec-4-1-noncancellable"><code>finally</code> 挂起清理与 <code>withTimeoutOrNull</code> 规范</h3>
+  <p>当协程处于 <code>Cancelling</code> 状态进入 <code>finally</code> 块时，任何普通挂起函数（如 <code>delay()</code>、<code>db.flushSuspend()</code>、关闭网络流）都会在入口处瞬间再次抛出 <code>CancellationException</code>，导致清理代码半途夭折！此时必须使用 <code>withContext(NonCancellable)</code> 临时切换到一个永不取消的特殊 <code>Job</code> 上下文。</p>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>CooperativeCancel.kt — 循环取消响应、NonCancellable 清理与 withTimeoutOrNull</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">package com.example.app.sync
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+suspend fun processBatchSafely(items: List&lt;RawItem&gt;, session: SyncSession): Int =
+    withContext(Dispatchers.Default) {
+        var processed = 0
+        try {
+            // 优先用 withTimeoutOrNull，超时返回 null 而非抛 TimeoutCancellationException 干扰异常流
+            val ok = withTimeoutOrNull(10_000L) {
+                for (item in items) {
+                    // 纯 CPU 循环必须主动检查取消，否则页面退出后仍在后台空转烧电！
+                    ensureActive()
+                    transformHeavyItem(item)
+                    processed++
+                }
+                true
+            }
+            if (ok == null) {
+                // 超时分支清晰可控
+                return@withContext processed
+            }
+            processed
+        } finally {
+            // 关键：此时协程可能已处于 Cancelling 状态，直接调 suspend 会立刻再抛 CancellationException！
+            // 必须包在 withContext(NonCancellable) 内确保审计日志/连接释放完整落盘
+            withContext(NonCancellable) {
+                session.commitCheckpointAndClose(processed)
+            }
+        }
+    }</code></pre>
+  </div>
+
+  <div class="callout warn">
+    <div class="callout-title">⚠️ 严禁在业务代码主体滥用 <code>NonCancellable</code></div>
+    <p><code>NonCancellable</code> 的设计用途<strong>仅限于 <code>finally</code> 中的短耗时清理收尾</strong>。绝不能把它传给 <code>launch(NonCancellable)</code> 或包裹常规业务逻辑，否则会直接剪断结构化并发的父子取消链条，让协程变成无法取消的僵尸任务。</p>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-4-2">
+  <h2>4.2 CancellationException 静默规则与“吞取消”致命反模式</h2>
+  <p>在 <code>kotlinx.coroutines</code> 异常状态机中，<code>CancellationException</code> 享有全宇宙独一无二的特权：<strong>它代表“正常的协同取消信号”，而非“故障崩溃”</strong>。因此：</p>
+  <ul>
+    <li>当子协程抛出 <code>CancellationException</code> 时，父协程认为这是正常的取消，<strong>不会取消父协程自己，也不会取消兄弟协程，更不会触发 <code>CoroutineExceptionHandler</code></strong>。</li>
+    <li>正因如此，一旦你在挂起函数或 <code>launch</code> 里写了粗放的 <code>try { ... } catch (e: Exception) { log(e) }</code>（或滥用 <code>runCatching { ... }</code>），由于 <code>CancellationException</code> 是 <code>IllegalStateException</code> / <code>Exception</code> 的子类，它会被你<strong>静默吃掉</strong>——结果取消信号中断，后续代码继续错误执行，页面销毁后依然发起后续网络请求或更新已回收状态！</li>
+  </ul>
+
+  <div class="diff-grid">
+    <div class="diff-bad">
+      <div class="code-block">
+        <div class="code-header">
+          <div class="code-title"><span class="lang-pill lang-kotlin">反例 ❌</span><span>吞掉 CancellationException 导致取消失效</span></div>
+          <button class="copy-btn" type="button">复制</button>
+        </div>
+        <pre><code data-lang="kotlin">suspend fun loadSafely(): Data? {
+    return try {
+        api.fetchRemote()
+    } catch (e: Exception) { // ❌ 吞掉了 CancellationException！
+        logger.warn("fetch failed", e)
+        null // 协程已被取消，却被伪装成正常返回 null 继续往下跑！
+    }
+}</code></pre>
+      </div>
+    </div>
+    <div class="diff-good">
+      <div class="code-block">
+        <div class="code-header">
+          <div class="code-title"><span class="lang-pill lang-kotlin">正例 ✅</span><span>显式重抛 CancellationException（或 ensureActive）</span></div>
+          <button class="copy-btn" type="button">复制</button>
+        </div>
+        <pre><code data-lang="kotlin">suspend fun loadSafely(): Data? {
+    return try {
+        api.fetchRemote()
+    } catch (e: CancellationException) {
+        throw e // ✅ 必须无条件重抛取消信号！
+    } catch (e: Exception) {
+        logger.warn("fetch failed", e)
+        null
+    }
+}</code></pre>
+      </div>
+    </div>
+  </div>
+
+  <div class="callout danger">
+    <div class="callout-title">🚨 隐藏雷区：<code>kotlin.runCatching</code> 与自定义 <code>CancellationException</code></div>
+    <ul>
+      <li><strong><code>runCatching { suspendCall() }</code> 同样会吞掉 <code>CancellationException</code>！</strong>在协程内使用时务必配合 <code>.onFailure { if (it is CancellationException) throw it }</code> 或封装项目统一的 <code>suspendRunCatching</code>。</li>
+      <li><strong>严禁继承 <code>CancellationException</code> 定义业务异常</strong>（如 <code>class UserNotFoundException : CancellationException()</code>），否则它会绕过正常异常传播与监控告警，导致线上故障彻底隐身。</li>
+    </ul>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-4-3">
+  <h2>4.3 双向异常传播机制与 SupervisorJob / supervisorScope 隔离边界</h2>
+  <p>普通 <code>Job</code>（包括 <code>coroutineScope {}</code>）遵循<strong>“一损俱损”的原子事务语义</strong>：只要任意一个子协程抛出非 <code>CancellationException</code> 异常，就会触发双向级联风暴——先沿 <code>parentHandle</code> <strong>向上</strong>取消父协程，父协程再沿 <code>NodeList</code> <strong>向下</strong>取消全部兄弟协程，等所有子协程清理完毕后，异常继续向上汇报直到顶层作用域。</p>
+  <p>而在 UI 首页多模块并行加载、微服务多路聚合等场景下，我们往往需要<strong>故障隔离（Fault Isolation）</strong>：卡片 A 请求失败不应连累卡片 B 取消。此时必须借助 <code>SupervisorJob</code> 或 <code>supervisorScope</code>，它重写了 <code>childCancelled(cause: Throwable): Boolean = false</code>，<strong>单向截断了“子异常向上蔓延到父与兄弟”的路径</strong>（注意：父取消依然会正常向下级联取消所有子协程！）。</p>
+
+  <div class="diagram-card">
+    <svg viewBox="0 0 920 390" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="普通 Job 双向异常传播 vs SupervisorJob 单向隔离边界架构图">
+      <defs>
+        <marker id="arr-red-4" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171" />
+        </marker>
+        <marker id="arr-grn-4" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
+        </marker>
+        <marker id="arr-sky-4" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+        </marker>
+      </defs>
+
+      <rect x="0" y="0" width="920" height="390" rx="14" fill="#0f172a" />
+
+      <!-- Left Zone: Standard Job Bidirectional -->
+      <rect x="20" y="18" width="430" height="354" rx="10" fill="#1e293b" stroke="#ef4444" stroke-width="1.5" />
+      <text x="38" y="44" fill="#fca5a5" font-size="13" font-weight="700" font-family="sans-serif">A. 普通 Job / coroutineScope：双向级联传播（一损俱损）</text>
+
+      <!-- Root Job -->
+      <rect x="120" y="66" width="230" height="58" rx="8" fill="#450a0a" stroke="#f87171" stroke-width="1.6" />
+      <text x="235" y="89" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700" font-family="monospace">Parent (Job / coroutineScope)</text>
+      <text x="235" y="109" text-anchor="middle" fill="#fecaca" font-size="10.5" font-family="sans-serif">② 被子异常取消 → 再通知所有兄弟</text>
+
+      <!-- Upward exception arrow from Child 1 -->
+      <path d="M 110 184 Q 95 142 155 124" fill="none" stroke="#f87171" stroke-width="2.2" marker-end="url(#arr-red-4)" />
+      <text x="64" y="152" fill="#f87171" font-size="10.5" font-weight="700" font-family="sans-serif">① 向上传播</text>
+
+      <!-- Downward cancel arrow to Child 2 -->
+      <path d="M 310 124 Q 365 142 350 184" fill="none" stroke="#f87171" stroke-width="2.2" stroke-dasharray="5,3" marker-end="url(#arr-red-4)" />
+      <text x="378" y="152" text-anchor="middle" fill="#fca5a5" font-size="10.5" font-weight="700" font-family="sans-serif">③ 级联取消</text>
+
+      <!-- Child 1 (Throws) -->
+      <rect x="38" y="188" width="176" height="68" rx="8" fill="#7f1d1d" stroke="#ef4444" stroke-width="1.6" />
+      <text x="126" y="211" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700" font-family="monospace">Child #1 (launch)</text>
+      <text x="126" y="230" text-anchor="middle" fill="#fde047" font-size="10.5" font-weight="700" font-family="monospace">throw IOException!</text>
+      <text x="126" y="247" text-anchor="middle" fill="#fecaca" font-size="10" font-family="sans-serif">触发 childCancelled()=true</text>
+
+      <!-- Child 2 (Killed) -->
+      <rect x="256" y="188" width="176" height="68" rx="8" fill="#1f2937" stroke="#f87171" stroke-width="1.4" stroke-dasharray="4,3" />
+      <text x="344" y="211" text-anchor="middle" fill="#fca5a5" font-size="11.5" font-weight="700" font-family="monospace">Child #2 (兄弟)</text>
+      <text x="344" y="230" text-anchor="middle" fill="#f87171" font-size="10.5" font-family="sans-serif">被连带取消 (Cancelled)</text>
+      <text x="344" y="247" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="sans-serif">收到 CancellationException</text>
+
+      <!-- Summary box left -->
+      <rect x="38" y="280" width="394" height="74" rx="8" fill="#0f172a" stroke="#334155" />
+      <text x="54" y="303" fill="#fca5a5" font-size="11.5" font-weight="700" font-family="sans-serif">核心语义：原子并发聚合</text>
+      <text x="54" y="323" fill="#cbd5e1" font-size="10.5" font-family="sans-serif">• 任一非取消异常 → 整棵子树协同撤销，绝不浪费算力</text>
+      <text x="54" y="342" fill="#cbd5e1" font-size="10.5" font-family="sans-serif">• 最终由顶层 Scope 的 CEH 兜底（或向调用者抛出）</text>
+
+      <!-- Right Zone: SupervisorJob / supervisorScope Isolation -->
+      <rect x="470" y="18" width="430" height="354" rx="10" fill="#1e293b" stroke="#10b981" stroke-width="1.5" />
+      <text x="488" y="44" fill="#6ee7b7" font-size="13" font-weight="700" font-family="sans-serif">B. SupervisorJob / supervisorScope：单向防火墙隔离</text>
+
+      <!-- Root Supervisor -->
+      <rect x="570" y="66" width="230" height="58" rx="8" fill="#064e3b" stroke="#34d399" stroke-width="1.6" />
+      <text x="685" y="89" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700" font-family="monospace">Parent (SupervisorJob)</text>
+      <text x="685" y="109" text-anchor="middle" fill="#a7f3d0" font-size="10.5" font-family="monospace">childCancelled() = false (存活!)</text>
+
+      <!-- Blocked Firewall Bar -->
+      <line x1="510" y1="154" x2="640" y2="154" stroke="#fbbf24" stroke-width="3" stroke-dasharray="6,4" />
+      <rect x="524" y="140" width="102" height="24" rx="5" fill="#451a03" stroke="#fbbf24" />
+      <text x="575" y="156" text-anchor="middle" fill="#fde68a" font-size="10.5" font-weight="700" font-family="sans-serif">🧱 异常防火墙</text>
+
+      <!-- Blocked arrow from Child 1 -->
+      <line x1="576" y1="188" x2="576" y2="167" stroke="#f87171" stroke-width="2" marker-end="url(#arr-red-4)" />
+
+      <!-- Still alive Child 2 -->
+      <line x1="745" y1="124" x2="788" y2="184" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arr-sky-4)" />
+      <text x="822" y="152" text-anchor="middle" fill="#38bdf8" font-size="10" font-family="sans-serif">父取消仍向下</text>
+
+      <!-- Child 1 (Self handles) -->
+      <rect x="488" y="188" width="176" height="68" rx="8" fill="#7f1d1d" stroke="#ef4444" stroke-width="1.6" />
+      <text x="576" y="211" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700" font-family="monospace">Child #1 (独立根)</text>
+      <text x="576" y="230" text-anchor="middle" fill="#fde047" font-size="10.5" font-weight="700" font-family="monospace">throw IOException!</text>
+      <text x="576" y="247" text-anchor="middle" fill="#fecaca" font-size="10" font-family="sans-serif">自行处理 / 交本层 CEH</text>
+
+      <!-- Child 2 (Healthy) -->
+      <rect x="706" y="188" width="176" height="68" rx="8" fill="#064e3b" stroke="#34d399" stroke-width="1.6" />
+      <text x="794" y="211" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700" font-family="monospace">Child #2 (兄弟)</text>
+      <text x="794" y="230" text-anchor="middle" fill="#6ee7b7" font-size="10.5" font-weight="700" font-family="sans-serif">✅ 毫发无损继续运行</text>
+      <text x="794" y="247" text-anchor="middle" fill="#a7f3d0" font-size="10" font-family="sans-serif">不受 Child #1 故障波及</text>
+
+      <!-- Summary box right -->
+      <rect x="488" y="280" width="394" height="74" rx="8" fill="#0f172a" stroke="#334155" />
+      <text x="504" y="303" fill="#6ee7b7" font-size="11.5" font-weight="700" font-family="sans-serif">核心语义：故障单向隔离</text>
+      <text x="504" y="323" fill="#cbd5e1" font-size="10.5" font-family="sans-serif">• 子异常仅自己消化（必须在子内 try-catch 或挂 CEH，否则仍崩溃！）</text>
+      <text x="504" y="342" fill="#cbd5e1" font-size="10.5" font-family="sans-serif">• 父调用 cancel() 时，依然会向下级联取消全部子协程</text>
+    </svg>
+    <div class="diagram-caption">图 4-1：普通 Job 双向级联异常传播（左）vs SupervisorJob/supervisorScope 单向防火墙隔离（右）</div>
+  </div>
+
+  <h3 id="sec-4-3-pitfall">经典致命误用：为什么 <code>launch(SupervisorJob())</code> 完全无法隔离兄弟协程？</h3>
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>SupervisorPitfall.kt — 传参 SupervisorJob() 不仅隔离失效，还彻底切断了外层 Scope 取消链</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">// ❌ 错误写法：把 SupervisorJob() 当参数传给单个 launch！
+scope.launch(SupervisorJob()) {
+    // 解析父子链：
+    //   匿名 SupervisorJob()  &lt;-- 父节点（已脱离外层 scope！）
+    //        └── 当前外层 launch（它自己是个普通的 StandaloneCoroutine / 普通 Job！）
+    //              ├── childA (launch)  // 它们的直接父节点是外层普通 launch，不是 SupervisorJob！
+    //              └── childB (launch)  // childA 抛异常 → 取消外层 launch → 立刻连累取消 childB！
+    launch { throw IllegalStateException("A boom") }
+    launch { delay(1000); println("B 永远不会执行！") }
+}
+
+// ✅ 正确写法 1：在局部并发块中使用 supervisorScope { }
+scope.launch {
+    supervisorScope {
+        launch { runCatchingNonCancel { loadBanner() } }
+        launch { runCatchingNonCancel { loadRecommend() } }
+    }
+}
+
+// ✅ 正确写法 2：在创建 Scope 时顶层注入 SupervisorJob()（viewModelScope 默认即如此）
+val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + globalCeh)</code></pre>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-4-4">
+  <h2>4.4 CoroutineExceptionHandler (CEH) 生效 3 铁律与 async 根/子差异</h2>
+  <p><code>CoroutineExceptionHandler</code> 是协程的最后一道异常兜底防线（类似 <code>Thread.UncaughtExceptionHandler</code>），用于记录崩溃日志、上报监控，而<strong>不能用来从异常中恢复执行</strong>。生产中极易出现“明明配了 CEH，App 却照样崩溃”的怪象，原因在于未满足以下<strong>三大铁律</strong>：</p>
+
+  <div class="callout source">
+    <div class="callout-title">⚖️ CoroutineExceptionHandler 生效 3 铁律（缺一不可）</div>
+    <ol>
+      <li><strong>只处理“未捕获的根异常”</strong>：CEH 必须挂载在<strong>顶层根协程（<code>CoroutineScope</code>）</strong>或 <strong><code>SupervisorJob</code> 的直接子协程</strong>上。如果挂载在普通子协程（如 <code>scope.launch { launch(ceh) { throw ... } }</code>），子协程永远会把异常委托给父协程处理，子协程自身的 <code>ceh</code> <strong>完全不会被调用</strong>！</li>
+      <li><strong>只对自动传播异常的构建器生效（<code>launch</code> / <code>actor</code>）</strong>：对根 <code>async</code> 无效，因为根 <code>async</code> 把异常封装在 <code>Deferred</code> 中延迟到 <code>await()</code> 抛出，由调用方 <code>try-catch</code> 负责。</li>
+      <li><strong>永远不会拦截 <code>CancellationException</code></strong>：取消信号会被 <code>JobSupport.handleJobException</code> 静默忽略。</li>
+    </ol>
+  </div>
+
+  <h3 id="sec-4-4-async">最隐蔽的陷阱：<code>async</code> 根协程 vs 子协程异常行为对比</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th><code>async</code> 所处层级</th>
+          <th>不调用 <code>await()</code> 时异常去向</th>
+          <th>调用 <code>try { d.await() } catch</code> 能否防止父取消？</th>
+          <th>底层原理</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>根协程</strong>（<code>scope.async { ... }</code> 或 <code>supervisorScope { async { ... } }</code>）</td>
+          <td>异常被静默封存在 <code>Deferred</code> 内部，<strong>彻底丢失！</strong>（不触发 CEH，不崩溃）</td>
+          <td><strong>可以</strong>，<code>try-catch</code> 完美捕获异常且不影响兄弟协程</td>
+          <td>无普通父 Job 接管，异常只暴露给 <code>await()</code> 调用方</td>
+        </tr>
+        <tr>
+          <td><strong>普通子协程</strong>（<code>coroutineScope { async { ... } }</code> 或 <code>launch { async { ... } }</code>）</td>
+          <td><strong>立刻向上传播并取消父协程与兄弟协程！</strong>（即使从未调用 <code>await()</code>）</td>
+          <td><strong>不能！</strong>即使包住 <code>d.await()</code>，父协程在异常抛出瞬间已被标记取消</td>
+          <td>子 <code>DeferredCoroutine</code> 继承普通父 <code>Job</code>，失败时第一时间执行 <code>parent.childCancelled(cause)</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-4-5">
+  <h2>4.5 交互式实验室：协程异常与取消传播模拟器</h2>
+  <p>自由组合下方的<strong>作用域结构、协程构建器、抛出异常类型与 CEH 挂载位置</strong>，实时推演父协程、兄弟协程的最终状态、CEH 是否生效以及生产避坑建议：</p>
+
+  <div class="widget-box" id="sim-exception-box">
+    <div class="widget-header">
+      <span class="widget-title">⚡ Exception &amp; Cancellation Propagation Simulator</span>
+      <span class="tag-chip ui">基于 kotlinx.coroutines 1.9 JobSupport 状态机规则</span>
+    </div>
+    <div class="widget-grid">
+      <div class="form-group">
+        <label for="sim-exc-scope"><span>1. 作用域 / 父容器结构</span></label>
+        <select id="sim-exc-scope">
+          <option value="job">普通 CoroutineScope(Job())</option>
+          <option value="supervisor_scope_obj">CoroutineScope(SupervisorJob()) / viewModelScope</option>
+          <option value="coroutine_scope_fn">局部挂起块 coroutineScope { }</option>
+          <option value="supervisor_scope_fn">局部挂起块 supervisorScope { }</option>
+          <option value="wrong_supervisor_arg">❌ 误用 scope.launch(SupervisorJob()) { 子协程 }</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="sim-exc-builder"><span>2. 异常发生于哪个构建器</span></label>
+        <select id="sim-exc-builder">
+          <option value="launch">直接子 launch { throw ... }</option>
+          <option value="async_awaited">子 async { throw ... } + 调用 await()</option>
+          <option value="async_unawaited">子 async { throw ... }（未调用 await）</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="sim-exc-type"><span>3. 抛出的异常类型</span></label>
+        <select id="sim-exc-type">
+          <option value="runtime">普通业务异常 (IOException / RuntimeException)</option>
+          <option value="cancel">CancellationException (显式取消)</option>
+          <option value="timeout">TimeoutCancellationException (withTimeout 超时)</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="sim-exc-ceh"><span>4. CoroutineExceptionHandler 挂载位置</span></label>
+        <select id="sim-exc-ceh">
+          <option value="root">挂载在顶层 Scope / Supervisor 直接子协程</option>
+          <option value="nested_child">挂载在非根嵌套子协程上</option>
+          <option value="none">未配置任何 CEH（无外层 try-catch）</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="sim-results" id="sim-exc-metrics">
+      <div class="sim-metric">
+        <div class="sim-metric-label">父作用域 / 父协程状态</div>
+        <div class="sim-metric-val" id="sim-exc-parent">--</div>
+        <div class="sim-metric-sub" id="sim-exc-parent-sub"></div>
+      </div>
+      <div class="sim-metric">
+        <div class="sim-metric-label">兄弟协程 (Sibling) 状态</div>
+        <div class="sim-metric-val" id="sim-exc-sibling">--</div>
+        <div class="sim-metric-sub" id="sim-exc-sibling-sub"></div>
+      </div>
+      <div class="sim-metric">
+        <div class="sim-metric-label">CEH 兜底触发情况</div>
+        <div class="sim-metric-val" id="sim-exc-ceh-out">--</div>
+        <div class="sim-metric-sub" id="sim-exc-ceh-sub"></div>
+      </div>
+      <div class="sim-metric">
+        <div class="sim-metric-label">进程最终结果</div>
+        <div class="sim-metric-val" id="sim-exc-app">--</div>
+        <div class="sim-metric-sub" id="sim-exc-app-sub"></div>
+      </div>
+    </div>
+
+    <div class="callout note" id="sim-exc-explain" style="margin-top:14px;margin-bottom:0;">
+      <div class="callout-title">🔬 源码级传播路径推演</div>
+      <p id="sim-exc-explain-text">加载中...</p>
+    </div>
+  </div>
+</section>
+
+
+        <nav class="page-pager" aria-label="章节翻页">
+  <a class="pager-card" href="./03-dispatchers-scheduler.html"><span class="pager-label">← 上一模块</span><span class="pager-title">模块三：Dispatchers 调度器与 CoroutineScheduler 工作窃取引擎</span></a>
+  <a class="pager-card next" href="./05-flow-channel.html"><span class="pager-label">下一模块 →</span><span class="pager-title">模块五：Flow 冷流管线、StateFlow/SharedFlow 热流与 Channel 并发模型</span></a>
+</nav>
+
+        <footer class="manual-footer">
+          <p><strong>Kotlin 协程深度技术手册：从结构化并发到 JVM 字节码与 Android 性能调优</strong> · <a href="../index.html" style="color:var(--accent);text-decoration:none;font-weight:700;">返回全书索引首页</a></p>
+          <p>按 <code>⌘K</code> / <code>Ctrl+K</code> 可跨全部 6 个模块实时搜索任意源码类、算法与踩坑点。</p>
+        </footer>
+      </div>
+    </main>
+  </div>
+
+  <div id="search-modal" class="search-modal" role="dialog" aria-modal="true" aria-label="全站搜索">
+    <div class="search-dialog">
+      <div class="search-input-wrap">
+        <span>🔍</span>
+        <input id="search-input" type="text" data-hint="搜索源码类或问题：如 ContinuationImpl、CoroutineScheduler、SupervisorJob、flowOn、Mutex、NonCancellable..." placeholder="搜索源码类或问题：如 ContinuationImpl、CoroutineScheduler、SupervisorJob、flowOn、Mutex、NonCancellable..." autocomplete="off" />
+        <button id="search-close" class="icon-btn" type="button" style="height:28px;padding:0 10px;font-size:0.78rem;">ESC</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <button id="back-to-top" type="button" aria-label="返回顶部" title="返回顶部">↑</button>
+
+  <script src="../assets/search-index.js"></script>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/extra.js"></script>
+</body>
+</html>

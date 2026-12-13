@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="落地 Android 端 viewModelScope/lifecycleScope/Retrofit/Room 工程规范、Mutex 协程锁替代 synchronized 防死锁、4 维故障诊断决策树、可按症状筛选的线上高频踩坑 Top 18、20 大核心源码类索引表以及架构师高频 QA。" />
+  <title>模块六：Android 协程性能优化、4 维排障与线上踩坑 Top 18 · Kotlin Coroutines 详解</title>
+  <link rel="stylesheet" href="../assets/styles.css" />
+</head>
+<body data-base="..">
+  <div id="reading-progress" aria-hidden="true"></div>
+
+  <header class="top-header">
+    <div class="header-left">
+      <button id="menu-btn" class="menu-btn" aria-label="打开目录">☰</button>
+      <a class="brand" href="../index.html">
+        <span>Kotlin Coroutines 详解</span>
+        <span class="brand-badge">kotlinx.coroutines 1.9 专家版</span>
+      </a>
+      <nav class="header-nav" aria-label="模块导航">
+        <a href="../index.html" class="">首页总览</a>
+        <a href="../pages/01-basics-structured.html" class="">01 基础与结构化并发</a>
+        <a href="../pages/02-suspend-cps.html" class="">02 挂起与 CPS 状态机</a>
+        <a href="../pages/03-dispatchers-scheduler.html" class="">03 调度器与线程池引擎</a>
+        <a href="../pages/04-cancellation-exception.html" class="">04 取消与异常传播机制</a>
+        <a href="../pages/05-flow-channel.html" class="">05 Flow 热流与 Channel</a>
+        <a href="../pages/06-android-perf-pitfalls.html" class="active">06 Android 调优与 Top 18 坑</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="全站搜索">
+        <span>🔍 <span class="search-text">全站搜索源码 / 踩坑...</span></span>
+        <span class="search-kbd">⌘K</span>
+      </button>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换主题">🌙 暗黑</button>
+    </div>
+  </header>
+
+  <div id="sidebar-overlay" class="sidebar-overlay"></div>
+
+  <div class="layout" id="top">
+    <aside id="sidebar" class="sidebar" aria-label="模块与本页目录">
+      <div class="sidebar-section-title">
+        <span>全书模块切换</span>
+        <span>6 篇</span>
+      </div>
+      <ul class="module-nav-list">
+        <li><a class="module-nav-link" href="../index.html"><span class="mod-num">🏠</span><span>返回手册首页总览</span></a></li>
+        <li><a class="module-nav-link " href="./01-basics-structured.html"><span class="mod-num">01</span><span>基础与结构化并发</span></a></li>
+        <li><a class="module-nav-link " href="./02-suspend-cps.html"><span class="mod-num">02</span><span>挂起与 CPS 状态机</span></a></li>
+        <li><a class="module-nav-link " href="./03-dispatchers-scheduler.html"><span class="mod-num">03</span><span>调度器与线程池引擎</span></a></li>
+        <li><a class="module-nav-link " href="./04-cancellation-exception.html"><span class="mod-num">04</span><span>取消与异常传播机制</span></a></li>
+        <li><a class="module-nav-link " href="./05-flow-channel.html"><span class="mod-num">05</span><span>Flow 热流与 Channel</span></a></li>
+        <li><a class="module-nav-link current" href="./06-android-perf-pitfalls.html"><span class="mod-num">06</span><span>Android 调优与 Top 18 坑</span></a></li>
+      </ul>
+      <div class="sidebar-section-title">
+        <span>本页大纲</span>
+        <span>模块 06</span>
+      </div>
+      <ul class="toc-list">
+        <li><a class="toc-link level-h2" href="#sec-6-1">6.1 Android 协程架构规范：Scope、Retrofit、Room 与虚拟时间单测</a></li>
+        <li><a class="toc-link level-h3" href="#sec-6-1-scopes">官方作用域底层配置速查表</a></li>
+        <li><a class="toc-link level-h3" href="#sec-6-1-retrofit-room">Retrofit / Room 挂起原理解密与测试最佳实践</a></li>
+        <li><a class="toc-link level-h2" href="#sec-6-2">6.2 并发状态保护：Mutex 协程锁替代 synchronized 防死锁与饥饿</a></li>
+        <li><a class="toc-link level-h2" href="#sec-6-3">6.3 协程故障 4 维排障决策树与 DebugProbes 线上诊断</a></li>
+        <li><a class="toc-link level-h2" href="#sec-6-4">6.4 线上高频踩坑 Top 18（按症状一键筛选）</a></li>
+        <li><a class="toc-link level-h2" href="#sec-6-5">6.5 核心源码类断点索引表（20 大必读类）</a></li>
+        <li><a class="toc-link level-h2" href="#sec-6-6">6.6 架构师级高频 QA（点击展开深度解答）</a></li>
+      </ul>
+    </aside>
+
+    <main class="main-content">
+      <div class="content-container">
+        <div class="breadcrumb">
+          <a href="../index.html">🏠 首页总览</a>
+          <span>/</span>
+          <span>模块 06 · Android 调优与 Top 18 坑</span>
+        </div>
+
+        <section class="hero module-hero">
+          <div class="hero-tags">
+            <span class="hero-tag">PART 06 · 生产排障 (~15%)</span>
+            <span class="hero-tag">Kotlin 2.0</span><span class="hero-tag">kotlinx.coroutines 1.9</span>
+          </div>
+          <h1>模块六：Android 协程性能优化、4 维排障与线上踩坑 Top 18</h1>
+          <p class="hero-desc">落地 Android 端 viewModelScope/lifecycleScope/Retrofit/Room 工程规范、Mutex 协程锁替代 synchronized 防死锁、4 维故障诊断决策树、可按症状筛选的线上高频踩坑 Top 18、20 大核心源码类索引表以及架构师高频 QA。</p>
+        </section>
+
+<section class="doc-section" id="sec-6-1">
+  <h2>6.1 Android 协程架构规范：Scope、Retrofit、Room 与虚拟时间单测</h2>
+  <p>在现代 Android 架构（MVI / MVVM + Clean Architecture）中，协程串联了从 UI 层到数据层的全部异步链路。能否做到零 ANR、零泄漏与 100% 可单测，取决于以下四大基石的规范落地：</p>
+
+  <h3 id="sec-6-1-scopes">官方作用域底层配置速查表</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Android 作用域</th>
+          <th>内置 CoroutineContext</th>
+          <th>自动取消时机</th>
+          <th>关键工程注意事项</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>viewModelScope</code></td>
+          <td><code>SupervisorJob() + Dispatchers.Main.immediate</code></td>
+          <td><code>ViewModel.onCleared()</code>（屏幕旋转期间存活！）</td>
+          <td>UI 状态加载、业务用例触发的首选作用域</td>
+        </tr>
+        <tr>
+          <td><code>lifecycleScope</code></td>
+          <td><code>SupervisorJob() + Dispatchers.Main.immediate</code></td>
+          <td><code>Lifecycle.Event.ON_DESTROY</code></td>
+          <td>Fragment 内收集流<strong>务必用 <code>viewLifecycleOwner.lifecycleScope</code></strong>，而非 <code>this.lifecycleScope</code></td>
+        </tr>
+        <tr>
+          <td><code>rememberCoroutineScope()</code></td>
+          <td>绑定 Compose 组合点生命周期</td>
+          <td>Composable 离开组合树（<code>onForgotten</code>）</td>
+          <td>仅用于按钮点击等用户事件回调；初始化副作用必须用 <code>LaunchedEffect</code></td>
+        </tr>
+        <tr>
+          <td>应用级 <code>applicationScope</code></td>
+          <td><code>SupervisorJob() + Dispatchers.Default + CEH</code></td>
+          <td>随进程存活（长生命周期单例注入）</td>
+          <td>替代 <code>GlobalScope</code>，用于跨页面不可中断任务（如订单上报、本地缓存刷盘）</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="sec-6-1-retrofit-room">Retrofit / Room 挂起原理解密与测试最佳实践</h3>
+  <ul>
+    <li><strong>Retrofit 2.6+ 原生 <code>suspend</code></strong>：底层通过 <code>KotlinExtensions.await()</code>（内部即 <code>suspendCancellableCoroutine</code>）将 OkHttp <code>Call.enqueue</code> 异步回调桥接为挂起函数，<strong>本身就是 Main-Safe（主线程安全）</strong>，调用方无需再额外套一层无谓的 <code>withContext(Dispatchers.IO)</code>！</li>
+    <li><strong>Room 2.1+ 原生 <code>suspend</code> 与 <code>Flow</code></strong>：Room 生成的 DAO 挂起方法会自动切换到内部的 <code>queryExecutor</code> / <code>transactionExecutor</code> 执行 SQLite 操作，同样天然 Main-Safe。</li>
+    <li><strong>虚拟时间单元测试（<code>kotlinx-coroutines-test</code>）</strong>：严禁在单测里用 <code>runBlocking</code> 傻等真实 <code>delay(5000)</code>！使用 <code>runTest</code> + <code>StandardTestDispatcher</code>，通过 <code>advanceTimeBy()</code> / <code>advanceUntilIdle()</code> 毫秒级跳过数小时虚拟时间，并在 <code>@Before/@After</code> 中用 <code>Dispatchers.setMain / resetMain</code> 接管主线程。</li>
+  </ul>
+</section>
+
+<section class="doc-section" id="sec-6-2">
+  <h2>6.2 并发状态保护：Mutex 协程锁替代 synchronized 防死锁与饥饿</h2>
+  <p>在多线程编程中，大家习惯随手用 <code>synchronized(lock)</code> 或 <code>ReentrantLock</code> 保护共享状态。但在协程世界里，把传统阻塞锁带入挂起逻辑会引发两类灾难：</p>
+  <ol>
+    <li><strong>编译期直接受阻</strong>：Kotlin 禁止在 <code>synchronized { }</code> 同步块内直接调用 <code>suspend</code> 函数（因为挂起恢复可能跨线程，导致解锁线程与加锁线程不同，破坏 Monitor 监视器语义）。</li>
+    <li><strong>运行期线程池饥饿</strong>：即使块内没有挂起调用，若有 100 个协程在 <code>Dispatchers.Default</code>（仅 8 条线程）上竞争同一把 <code>synchronized</code> 锁，等待锁的协程会<strong>直接把物理线程阻塞挂死在操作系统内核</strong>，导致同池内其他完全无关的协程也被饿死！</li>
+  </ol>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>TokenRefresher.kt — 使用 Mutex.withLock 实现非阻塞挂起互斥（含不可重入警示）</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">package com.example.app.auth
+
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+class TokenRefresher(private val authApi: AuthApi) {
+    private val mutex = Mutex()
+    @Volatile
+    private var cachedToken: AuthToken? = null
+
+    /**
+     * 当 20 个并发接口同时遭遇 401 刷新 Token 时：
+     * - 第 1 个协程拿到 Mutex，发起网络刷新（期间挂起不阻塞物理线程）；
+     * - 其余 19 个协程在 mutex.withLock 处轻量挂起排队，不占用线程；
+     * - 刷新完毕释放锁后，其余协程唤醒命中 double-check 缓存直接返回新 Token！
+     */
+    suspend fun getValidToken(): AuthToken {
+        cachedToken?.takeIf { !it.isExpired() }?.let { return it }
+
+        return mutex.withLock {
+            // Double-Check：防止排队的协程重复刷接口
+            cachedToken?.takeIf { !it.isExpired() }?.let { return@withLock it }
+            val fresh = authApi.refreshToken()
+            cachedToken = fresh
+            fresh
+        }
+    }
+}</code></pre>
+  </div>
+
+  <div class="callout danger">
+    <div class="callout-title">🚨 血泪警告：<code>kotlinx.coroutines.sync.Mutex</code> 是<strong>非重入锁（Non-Reentrant）</strong>！</div>
+    <p>与 Java 的 <code>synchronized</code> / <code>ReentrantLock</code> 不同，<strong>同一个协程在持有 <code>mutex</code> 的状态下再次调用 <code>mutex.withLock</code> 会 100% 永久挂起自死锁！</strong>如果只需要保护内存里的纯计算数据结构，推荐优先使用 <code>Dispatchers.Default.limitedParallelism(1)</code>（Actor 串行队列）或 <code>StateFlow.update { }</code>（基于 CAS 无锁原子更新）。</p>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-6-3">
+  <h2>6.3 协程故障 4 维排障决策树与 DebugProbes 线上诊断</h2>
+  <p>面对线上偶发的 ANR、内存泄漏、协程永远不返回或静默丢任务，架构师应建立结构化的 4 维排障路径，结合 JVM 参数 <code>-Dkotlinx.coroutines.debug</code> 与 <code>DebugProbes.dumpCoroutines()</code> 快速锁定根因：</p>
+
+  <div class="diagram-card">
+    <svg viewBox="0 0 920 390" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Android 协程内存泄漏、ANR、线程饥饿与静默故障 4 维诊断决策树">
+      <defs>
+        <marker id="arr-sky-6" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+        </marker>
+        <marker id="arr-red-6" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171" />
+        </marker>
+        <marker id="arr-amb-6" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24" />
+        </marker>
+        <marker id="arr-pur-6" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#a78bfa" />
+        </marker>
+      </defs>
+
+      <rect x="0" y="0" width="920" height="390" rx="14" fill="#0f172a" />
+      <text x="26" y="32" fill="#f8fafc" font-size="14" font-weight="700" font-family="sans-serif">Android 协程线上故障 4 维诊断决策树（症状 → 抓取手段 → 根因定位）</text>
+
+      <!-- Root Symptom Node -->
+      <rect x="310" y="48" width="300" height="44" rx="8" fill="#0c4a6e" stroke="#38bdf8" stroke-width="1.6" />
+      <text x="460" y="75" text-anchor="middle" fill="#ffffff" font-size="12.5" font-weight="700" font-family="sans-serif">协程异常症状分诊入口 (Triage)</text>
+
+      <!-- 4 Branch Arrows -->
+      <path d="M 355 92 L 122 134" fill="none" stroke="#f87171" stroke-width="1.8" marker-end="url(#arr-red-6)" />
+      <path d="M 425 92 L 347 134" fill="none" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#arr-amb-6)" />
+      <path d="M 495 92 L 573 134" fill="none" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arr-sky-6)" />
+      <path d="M 565 92 L 798 134" fill="none" stroke="#a78bfa" stroke-width="1.8" marker-end="url(#arr-pur-6)" />
+
+      <!-- Column 1: Memory Leak -->
+      <rect x="20" y="138" width="206" height="232" rx="10" fill="#1e293b" stroke="#f87171" stroke-width="1.5" />
+      <rect x="32" y="150" width="182" height="26" rx="5" fill="#7f1d1d" />
+      <text x="123" y="167" text-anchor="middle" fill="#fecaca" font-size="11.5" font-weight="700" font-family="sans-serif">维度 1：内存/协程泄漏</text>
+      <text x="32" y="198" fill="#fca5a5" font-size="10.5" font-weight="700" font-family="sans-serif">抓取手段：</text>
+      <text x="32" y="215" fill="#cbd5e1" font-size="10" font-family="sans-serif">• LeakCanary 查 ContinuationImpl</text>
+      <text x="32" y="231" fill="#cbd5e1" font-size="10" font-family="sans-serif">• DebugProbes.dumpCoroutines</text>
+      <text x="32" y="258" fill="#fca5a5" font-size="10.5" font-weight="700" font-family="sans-serif">高频根因 Top 3：</text>
+      <text x="32" y="276" fill="#e2e8f0" font-size="10" font-family="sans-serif">1. GlobalScope / 裸 CoroutineScope</text>
+      <text x="32" y="294" fill="#e2e8f0" font-size="10" font-family="sans-serif">2. launch(Job()) 切断父子链</text>
+      <text x="32" y="312" fill="#e2e8f0" font-size="10" font-family="sans-serif">3. callbackFlow 忘写 awaitClose</text>
+      <text x="32" y="330" fill="#e2e8f0" font-size="10" font-family="sans-serif">4. Fragment 误用 this.lifecycleScope</text>
+      <text x="32" y="356" fill="#6ee7b7" font-size="10" font-weight="700" font-family="sans-serif">对策：绑定宿主 Scope + 校验取消</text>
+
+      <!-- Column 2: ANR / Main Jank -->
+      <rect x="244" y="138" width="206" height="232" rx="10" fill="#1e293b" stroke="#fbbf24" stroke-width="1.5" />
+      <rect x="256" y="150" width="182" height="26" rx="5" fill="#451a03" />
+      <text x="347" y="167" text-anchor="middle" fill="#fde68a" font-size="11.5" font-weight="700" font-family="sans-serif">维度 2：主线程 ANR / 掉帧</text>
+      <text x="256" y="198" fill="#fde68a" font-size="10.5" font-weight="700" font-family="sans-serif">抓取手段：</text>
+      <text x="256" y="215" fill="#cbd5e1" font-size="10" font-family="sans-serif">• StrictMode 磁盘/网络主线程告警</text>
+      <text x="256" y="231" fill="#cbd5e1" font-size="10" font-family="sans-serif">• Perfetto 查 Main 线程长切片</text>
+      <text x="256" y="258" fill="#fde68a" font-size="10.5" font-weight="700" font-family="sans-serif">高频根因 Top 3：</text>
+      <text x="256" y="276" fill="#e2e8f0" font-size="10" font-family="sans-serif">1. 主线程调 runBlocking 死锁</text>
+      <text x="256" y="294" fill="#e2e8f0" font-size="10" font-family="sans-serif">2. suspend 未做 Main-Safe 切 IO</text>
+      <text x="256" y="312" fill="#e2e8f0" font-size="10" font-family="sans-serif">3. flow {} 中同步执行重 IO/解析</text>
+      <text x="256" y="330" fill="#e2e8f0" font-size="10" font-family="sans-serif">4. 高频 emit 未加 conflate/防抖</text>
+      <text x="256" y="356" fill="#6ee7b7" font-size="10" font-weight="700" font-family="sans-serif">对策：withContext(IO) + flowOn</text>
+
+      <!-- Column 3: Starvation & Deadlock -->
+      <rect x="468" y="138" width="206" height="232" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5" />
+      <rect x="480" y="150" width="182" height="26" rx="5" fill="#172554" />
+      <text x="571" y="167" text-anchor="middle" fill="#bae6fd" font-size="11.5" font-weight="700" font-family="sans-serif">维度 3：线程饥饿 / 挂死</text>
+      <text x="480" y="198" fill="#7dd3fc" font-size="10.5" font-weight="700" font-family="sans-serif">抓取手段：</text>
+      <text x="480" y="215" fill="#cbd5e1" font-size="10" font-family="sans-serif">• Thread Dump 看 Default-worker</text>
+      <text x="480" y="231" fill="#cbd5e1" font-size="10" font-family="sans-serif">• 查 SUSPENDED 状态协程堆积</text>
+      <text x="480" y="258" fill="#7dd3fc" font-size="10.5" font-weight="700" font-family="sans-serif">高频根因 Top 3：</text>
+      <text x="480" y="276" fill="#e2e8f0" font-size="10" font-family="sans-serif">1. Default 线程池执行阻塞 I/O</text>
+      <text x="480" y="294" fill="#e2e8f0" font-size="10" font-family="sans-serif">2. Mutex 递归重入永久自死锁</text>
+      <text x="480" y="312" fill="#e2e8f0" font-size="10" font-family="sans-serif">3. synchronized 阻塞 Worker</text>
+      <text x="480" y="330" fill="#e2e8f0" font-size="10" font-family="sans-serif">4. 全 App 混用 IO 被慢请求打满</text>
+      <text x="480" y="356" fill="#6ee7b7" font-size="10" font-weight="700" font-family="sans-serif">对策：limitedParallelism 隔离</text>
+
+      <!-- Column 4: Silent Failure / Cancel Bug -->
+      <rect x="692" y="138" width="208" height="232" rx="10" fill="#1e293b" stroke="#a78bfa" stroke-width="1.5" />
+      <rect x="704" y="150" width="184" height="26" rx="5" fill="#2e1065" />
+      <text x="796" y="167" text-anchor="middle" fill="#ddd6fe" font-size="11.5" font-weight="700" font-family="sans-serif">维度 4：静默失败 / 取消失效</text>
+      <text x="704" y="198" fill="#c4b5fd" font-size="10.5" font-weight="700" font-family="sans-serif">抓取手段：</text>
+      <text x="704" y="215" fill="#cbd5e1" font-size="10" font-family="sans-serif">• 全局 CEH + 统一日志拦截</text>
+      <text x="704" y="231" fill="#cbd5e1" font-size="10" font-family="sans-serif">• 检查 Scope.isActive 状态</text>
+      <text x="704" y="258" fill="#c4b5fd" font-size="10.5" font-weight="700" font-family="sans-serif">高频根因 Top 3：</text>
+      <text x="704" y="276" fill="#e2e8f0" font-size="10" font-family="sans-serif">1. catch(Exception) 吞掉取消</text>
+      <text x="704" y="294" fill="#e2e8f0" font-size="10" font-family="sans-serif">2. 复用已 cancel() 的死亡 Scope</text>
+      <text x="704" y="312" fill="#e2e8f0" font-size="10" font-family="sans-serif">3. 根 async 忘调 await() 吞异常</text>
+      <text x="704" y="330" fill="#e2e8f0" font-size="10" font-family="sans-serif">4. SharedFlow tryEmit 无缓冲丢弃</text>
+      <text x="704" y="356" fill="#6ee7b7" font-size="10" font-weight="700" font-family="sans-serif">对策：重抛取消 + cancelChildren</text>
+    </svg>
+    <div class="diagram-caption">图 6-1：Android 协程内存泄漏、ANR、线程饥饿与静默异常 4 维诊断决策树</div>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-6-4">
+  <h2>6.4 线上高频踩坑 Top 18（按症状一键筛选）</h2>
+  <p>以下 18 条踩坑全部提炼自大型 Android / Kotlin 生产事故复盘，涵盖取消、异常、线程调度、Flow 热流与生命周期泄漏五大维度。点击下方标签按症状快速检索：</p>
+
+  <div class="pill-group" role="group" aria-label="踩坑分类筛选">
+    <button class="pill-btn active" type="button" data-pitfall-filter="all">全部 Top 18</button>
+    <button class="pill-btn" type="button" data-pitfall-filter="cancel">取消与异常传播</button>
+    <button class="pill-btn" type="button" data-pitfall-filter="dispatch">调度、死锁与并发</button>
+    <button class="pill-btn" type="button" data-pitfall-filter="flow">Flow、热流与 Channel</button>
+    <button class="pill-btn" type="button" data-pitfall-filter="leak">泄漏与生命周期</button>
+  </div>
+  <p id="pitfall-count" style="font-size:0.84rem;color:var(--text-muted);font-weight:700;margin-bottom:14px;"></p>
+
+  <div class="pitfall-list">
+    <div class="pitfall-card" id="pf-1" data-cats="cancel">
+      <div class="pitfall-head"><span class="pitfall-title">#01 catch(Exception) 或 runCatching 吞掉 CancellationException</span><span class="tag-chip">取消失效 · 高危</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：<code>CancellationException</code> 继承自 <code>IllegalStateException</code>，会被广义 <code>catch (e: Exception)</code> 或标准库 <code>runCatching</code> 拦截并消化，导致本该取消的协程继续执行后续网络或状态更新。</p>
+        <p><strong>修复</strong>：在 catch 首位显式写入 <code>catch (e: CancellationException) { throw e }</code>，或封装项目级 <code>suspendRunCatching</code> 统一放行取消异常。</p>
+      </div>
+    </div>
+
+    <div class="pitfall-card" id="pf-2" data-cats="cancel,leak">
+      <div class="pitfall-head"><span class="pitfall-title">#02 把 SupervisorJob() 或 Job() 当参数直接传给 launch / async</span><span class="tag-chip">破坏结构化并发</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：<code>scope.launch(SupervisorJob())</code> 会覆盖外层 <code>scope</code> 的父 <code>Job</code>，不仅切断宿主取消链造成页面销毁后任务泄漏，而且外层 <code>launch</code> 自身仍是普通 <code>Job</code>，其内部兄弟协程依然一损俱损。</p>
+        <p><strong>修复</strong>：局部隔离使用 <code>supervisorScope { }</code>；顶层作用域在构造时传入 <code>CoroutineScope(SupervisorJob() + ...)</code>。</p>
+      </div>
+    </div>
+
+    <div class="pitfall-card" id="pf-3" data-cats="leak">
+      <div class="pitfall-head"><span class="pitfall-title">#03 在生产代码中使用 GlobalScope.launch 引发内存泄漏与任务失控</span><span class="tag-chip">内存泄漏 · 高危</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：<code>GlobalScope</code> 没有关联任何 <code>Job</code>，无法统一取消、无法追踪活跃任务、也难以在单测中注入 <code>TestDispatcher</code>，协程内隐式捕获的 Activity/View 引用极易造成 OOM。</p>
+        <p><strong>修复</strong>：优先使用 <code>viewModelScope</code> / <code>lifecycleScope</code>；跨页面保活任务请通过 DI 注入显式命名的 <code>applicationScope</code>。</p>
+      </div>
+    </div>
+
+    <div class="pitfall-card" id="pf-4" data-cats="dispatch">
+      <div class="pitfall-head"><span class="pitfall-title">#04 在 Android 主线程或 suspend 函数内部调用 runBlocking 导致 ANR 死锁</span><span class="tag-chip perf">ANR / 死锁</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：<code>runBlocking</code> 会硬阻塞当前物理线程等待内部协程完成。若内部再切回 <code>Dispatchers.Main</code> 或在单线程调度器内嵌套调用，会 100% 形成永久死锁。</p>
+        <p><strong>修复</strong>：将外层改为 <code>suspend</code> 函数或使用 <code>coroutineScope {}</code> / <code>withContext()</code> 挂起等待，严禁在生产业务链路中使用 <code>runBlocking</code>。</p>
+      </div>
+    </div>
+
+    <div class="pitfall-card" id="pf-5" data-cats="dispatch">
+      <div class="pitfall-head"><span class="pitfall-title">#05 在 Dispatchers.Default 或 Main 上执行阻塞式磁盘/同步网络 I/O</span><span class="tag-chip perf">线程池饥饿</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：<code>Dispatchers.Default</code> 并发上限仅为 CPU 核心数（如 4~8），执行 <code>FileInputStream.read()</code>、<code>Thread.sleep()</code> 或 <code>CompletableFuture.get()</code> 会瞬间占满全部核心 Worker，导致全 App 计算协程卡死。</p>
+        <p><strong>修复</strong>：一切阻塞 I/O 必须封装在 <code>withContext(Dispatchers.IO)</code> 内，使挂起函数天生具备 <strong>Main-Safe</strong> 属性；高危慢 I/O 进一步用 <code>Dispatchers.IO.limitedParallelism(N)</code> 隔离。</p>
+      </div>
+    </div>
+
+    <div class="pitfall-card" id="pf-6" data-cats="cancel">
+      <div class="pitfall-head"><span class="pitfall-title">#06 在子协程上挂载 CoroutineExceptionHandler 期望捕获异常却直接崩溃</span><span class="tag-chip">线上崩溃</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：普通子协程抛异常时直接向上委托给父协程，完全不会查阅自己携带的 CEH。</p>
+        <p><strong>修复</strong>：CEH 只能挂在顶层根 <code>CoroutineScope</code> 或 <code>SupervisorJob</code> 的直接子协程上；若需局部恢复，请直接在协程体内部使用 <code>try-catch</code>。</p>
+      </div>
+    </div>
+
+    <div class="pitfall-card" id="pf-7" data-cats="cancel">
+      <div class="pitfall-head"><span class="pitfall-title">#07 启动 async 却从未调用 await()，或误以为 try { childAsync.await() } 能阻止父取消</span><span class="tag-chip">异常丢失 / 误取消</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：根 <code>async</code> 不调用 <code>await()</code> 会静默吞掉异常；而在普通 <code>coroutineScope</code> 内，子 <code>async</code> 抛出异常的瞬间就会立刻取消父协程，外层包住 <code>await()</code> 的 <code>try-catch</code> 根本拦不住父级联取消。</p>
+        <p><strong>修复</strong>：无返回值用 <code>launch</code>；需要独立捕获部分失败的并行 <code>async</code>，必须放入 <code>supervisorScope { }</code> 中再逐个 <code>try { d.await() } catch</code>。</p>
+      </div>
+    </div>
+
+    <div class="pitfall-card" id="pf-8" data-cats="cancel">
+      <div class="pitfall-head"><span class="pitfall-title">#08 长时间 CPU 密集循环未检查取消状态，退页后继续后台空转耗电</span><span class="tag-chip perf">功耗与算力浪费</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：协程取消是协作式的，纯计算 <code>for/while</code> 循环没有挂起点时不会自动感知 <code>cancel()</code>。</p>
+        <p><strong>修复</strong>：在循环内加入 <code>ensureActive()</code>、<code>while (isActive)</code> 或在需礼让线程时调用 <code>yield()</code>。</p>
+      </div>
+    </div>
+
+    <div class="pitfall-card" id="pf-9" data-cats="cancel">
+      <div class="pitfall-head"><span class="pitfall-title">#09 在 finally 块中直接调用 suspend 清理函数却未包裹 NonCancellable</span><span class="tag-chip">资源清理中断</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：协程取消进入 <code>finally</code> 时状态已是 <code>Cancelling</code>，任何普通 <code>suspend</code> 调用都会立刻再次抛出 <code>CancellationException</code>，导致关闭连接或回滚状态失败。</p>
+        <p><strong>修复</strong>：将 <code>finally</code> 中的短耗时挂起清理代码包裹在 <code>withContext(NonCancellable) { ... }</code> 中。</p>
+      </div>
+    </div>
+
+    <div class="pitfall-card" id="pf-10" data-cats="cancel">
+      <div class="pitfall-head"><span class="pitfall-title">#10 调用 scope.cancel() 后继续向同一个 Scope 启动新协程，任务全部静默消失</span><span class="tag-chip">任务静默失效</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：<code>CoroutineScope.cancel()</code> 会把内部 <code>Job</code> 永久置为 <code>Cancelled</code> 终态，此后该 Scope 上所有的 <code>launch</code> 都会瞬间被取消而不执行任何代码，且不报错！</p>
+        <p><strong>修复</strong>：若只是想取消正在跑的子任务但保留 Scope 继续复用（如搜索重置、下拉刷新），务必调用 <code>scope.coroutineContext.cancelChildren()</code>。</p>
+      </div>
+    </div>
+
+    <div class="pitfall-card" id="pf-11" data-cats="dispatch">
+      <div class="pitfall-head"><span class="pitfall-title">#11 同一个协程递归重入 Mutex.withLock 造成永久自死锁</span><span class="tag-chip perf">永久死锁</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：<code>kotlinx.coroutines.sync.Mutex</code> 是非重入锁，外层函数 <code>withLock</code> 调用同样加锁的内层函数会永久挂起自己。</p>
+        <p><strong>修复</strong>：严格区分带锁的公开入口与无锁的内部私有方法（<code>private suspend fun doWorkLocked()</code>），或改用 <code>limitedParallelism(1)</code> 串行调度器。</p>
+      </div>
+    </div>
+
+    <div class="pitfall-card" id="pf-12" data-cats="flow,leak">
+      <div class="pitfall-head"><span class="pitfall-title">#12 在 Fragment / Activity 中继续使用废弃的 launchWhenStarted 或裸 launch 收集 Flow</span><span class="tag-chip ui">后台耗电 / 重复订阅</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：<code>launchWhenStarted</code> 退后台只暂停不取消上游流；Fragment 使用 <code>lifecycleScope</code> 而非 <code>viewLifecycleOwner.lifecycleScope</code> 会在 View 重建后叠加多个重复收集器。</p>
+        <p><strong>修复</strong>：统一使用 <code>viewLifecycleOwner.lifecycleScope.launch { viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { ... } }</code>（Compose 用 <code>collectAsStateWithLifecycle()</code>）。</p>
+      </div>
+    </div>
+
+    <div class="pitfall-card" id="pf-13" data-cats="flow">
+      <div class="pitfall-head"><span class="pitfall-title">#13 在 flow {} 构建器内部直接调用 withContext 切线程导致崩溃</span><span class="tag-chip cache">运行期异常</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：违反 Flow 的 <strong>Context Preservation</strong> 契约，<code>SafeCollector</code> 检测到发射上下文与收集上下文不一致，抛出 <code>IllegalStateException: Flow invariant is violated</code>。</p>
+        <p><strong>修复</strong>：使用下游操作符 <code>.flowOn(Dispatchers.IO)</code> 声明上游执行线程；如需多协程并发发射，请改用 <code>channelFlow { }</code>。</p>
+      </div>
+    </div>
+
+    <div class="pitfall-card" id="pf-14" data-cats="flow">
+      <div class="pitfall-head"><span class="pitfall-title">#14 SharedFlow 默认配置下调用 tryEmit 静默丢事件，或用 stateIn(Eagerly) 后台耗电</span><span class="tag-chip cache">事件丢失 / 耗电</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：无参 <code>MutableSharedFlow()</code> 的 <code>replay = 0, extraBufferCapacity = 0, SUSPEND</code>，无活跃收集者时 <code>tryEmit()</code> 必返回 <code>false</code> 丢弃事件；<code>SharingStarted.Eagerly</code> 会在 App 退后台后仍死守上游数据流。</p>
+        <p><strong>修复</strong>：热事件明确配置 <code>extraBufferCapacity</code> 与 <code>DROP_OLDEST</code>（或使用 <code>Channel(BUFFERED)</code>）；ViewModel 中 <code>stateIn</code> 默认采用 <code>SharingStarted.WhileSubscribed(5_000)</code>。</p>
+      </div>
+    </div>
+
+    <div class="pitfall-card" id="pf-15" data-cats="flow,leak">
+      <div class="pitfall-head"><span class="pitfall-title">#15 callbackFlow 忘记在末尾调用 awaitClose 或使用 suspendCoroutine 桥接网络</span><span class="tag-chip">监听器泄漏 / 崩溃</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：<code>callbackFlow</code> 没有 <code>awaitClose {}</code> 会立刻抛出 <code>IllegalStateException</code> 强制终止流，且无法反注册监听器；裸 <code>suspendCoroutine</code> 无法响应取消释放底层资源。</p>
+        <p><strong>修复</strong>：多值回调必用 <code>callbackFlow + awaitClose { unregister() }</code>；单次回调必用 <code>suspendCancellableCoroutine + invokeOnCancellation</code>。</p>
+      </div>
+    </div>
+
+    <div class="pitfall-card" id="pf-16" data-cats="dispatch">
+      <div class="pitfall-head"><span class="pitfall-title">#16 误用 Dispatchers.Unconfined 导致线程漂移更新 UI 崩溃或阻塞定时器</span><span class="tag-chip ui">跨线程 UI 崩溃</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：<code>Unconfined</code> 恢复后直接跑在唤醒它的任意后台线程（如 <code>DefaultExecutor</code>），既容易触发 <code>CalledFromWrongThreadException</code>，又可能阻塞全进程共享的 <code>delay()</code> 定时器线程。</p>
+        <p><strong>修复</strong>：永远显式指定 <code>Main.immediate</code> / <code>Default</code> / <code>IO</code>，生产业务禁止使用 <code>Unconfined</code>。</p>
+      </div>
+    </div>
+
+    <div class="pitfall-card" id="pf-17" data-cats="cancel">
+      <div class="pitfall-head"><span class="pitfall-title">#17 使用 withTimeout 打开资源却未妥善清理，或误用 async { }.await() 伪并发</span><span class="tag-chip perf">资源泄漏 / 性能退化</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：<code>withTimeout</code> 在超时的瞬间抛出 <code>TimeoutCancellationException</code>，若资源在超时边界打开且没在 <code>finally</code> 关闭即发生 FD 泄漏；而紧连着写 <code>async { a() }.await(); async { b() }.await()</code> 完全退化为串行。</p>
+        <p><strong>修复</strong>：优先用 <code>withTimeoutOrNull</code> 并在 <code>try-finally</code> 中回收句柄；并发聚合务必先全部 <code>async</code> 再统一 <code>await()</code> / <code>awaitAll()</code>。</p>
+      </div>
+    </div>
+
+    <div class="pitfall-card" id="pf-18" data-cats="dispatch">
+      <div class="pitfall-head"><span class="pitfall-title">#18 业务类硬编码 Dispatchers.IO，导致单元测试无法虚拟时间且 CI 频发抖动</span><span class="tag-chip cache">测试不可控</span></div>
+      <div class="pitfall-body">
+        <p><strong>根因</strong>：Repository/UseCase 内部写死 <code>withContext(Dispatchers.IO)</code> 后，<code>runTest</code> 的虚拟时钟无法接管真实线程池，导致断言竞态失败（Flaky Tests）。</p>
+        <p><strong>修复</strong>：通过构造函数依赖注入 <code>CoroutineDispatcher = Dispatchers.IO</code>（或 <code>DispatcherProvider</code> 接口），测试时统一替换为 <code>StandardTestDispatcher</code>。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-6-5">
+  <h2>6.5 核心源码类断点索引表（20 大必读类）</h2>
+  <p>按模块整理 <code>kotlin.coroutines</code> 与 <code>kotlinx.coroutines</code> 最具含金量的 20 个核心类与建议源码断点位置，方便在 Android Studio / IntelliJ IDEA 中一键 <code>Cmd+O</code> 精读：</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>核心类名</th>
+          <th>所属模块 / 包路径</th>
+          <th>核心职责与建议源码断点方法</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>01</td><td><code>CoroutineContext</code></td><td><code>kotlin.coroutines</code></td><td>不可变上下文协议；断点 <code>plus()</code> 看拦截器置顶逻辑</td></tr>
+        <tr><td>02</td><td><code>CombinedContext</code></td><td><code>kotlin.coroutines</code></td><td>左倾持久化链表实现；断点 <code>get()</code> / <code>minusKey()</code></td></tr>
+        <tr><td>03</td><td><code>Continuation</code></td><td><code>kotlin.coroutines</code></td><td>CPS 续体根接口；核心方法 <code>resumeWith(Result&lt;T&gt;)</code></td></tr>
+        <tr><td>04</td><td><code>BaseContinuationImpl</code></td><td><code>kotlin.coroutines.jvm.internal</code></td><td>状态机基类；断点 <code>resumeWith()</code> 外层 <code>while(true)</code> 蹦床循环</td></tr>
+        <tr><td>05</td><td><code>ContinuationImpl</code></td><td><code>kotlin.coroutines.jvm.internal</code></td><td>支持拦截器缓存的状态机子类；断点 <code>intercepted()</code> / <code>releaseIntercepted()</code></td></tr>
+        <tr><td>06</td><td><code>AbstractCoroutine</code></td><td><code>kotlinx.coroutines</code></td><td>顶层协程抽象基类（同时实现 <code>Job</code> + <code>Continuation</code> + <code>CoroutineScope</code>）；断点 <code>start()</code></td></tr>
+        <tr><td>07</td><td><code>JobSupport</code></td><td><code>kotlinx.coroutines</code></td><td>协程生命周期与父子关系状态机总枢纽；断点 <code>attachChild()</code> / <code>cancelImpl()</code> / <code>childCancelled()</code></td></tr>
+        <tr><td>08</td><td><code>SupervisorJobImpl</code></td><td><code>kotlinx.coroutines</code></td><td>仅重写一行 <code>override fun childCancelled(cause: Throwable) = false</code> 实现异常防火墙</td></tr>
+        <tr><td>09</td><td><code>CancellableContinuationImpl</code></td><td><code>kotlinx.coroutines</code></td><td>可取消续体核心实现；断点 <code>getResult()</code> / <code>resumeImpl()</code> / <code>invokeOnCancellation()</code></td></tr>
+        <tr><td>10</td><td><code>DispatchedContinuation</code></td><td><code>kotlinx.coroutines.internal</code></td><td>Dispatcher 拦截包装器；断点 <code>resumeWith()</code> 与 <code>resumeCancellableWith()</code></td></tr>
+        <tr><td>11</td><td><code>CoroutineScheduler</code></td><td><code>kotlinx.coroutines.scheduling</code></td><td>Default/IO 共享线程池内核；断点 <code>dispatch()</code> / <code>Worker.runWorker()</code></td></tr>
+        <tr><td>12</td><td><code>WorkQueue</code></td><td><code>kotlinx.coroutines.scheduling</code></td><td>每个 Worker 的 128 槽位本地无锁环形队列；断点 <code>add()</code> / <code>poll()</code> / <code>trySteal()</code></td></tr>
+        <tr><td>13</td><td><code>LimitedDispatcher</code></td><td><code>kotlinx.coroutines.internal</code></td><td><code>limitedParallelism()</code> 并发限流视图；通过无锁队列 + 原子计数器限制并发度</td></tr>
+        <tr><td>14</td><td><code>HandlerContext</code></td><td><code>kotlinx.coroutines.android</code></td><td>Android 主线程调度器；断点 <code>isDispatchNeeded()</code> / <code>scheduleResumeAfterDelay()</code></td></tr>
+        <tr><td>15</td><td><code>ScopeCoroutine</code></td><td><code>kotlinx.coroutines.internal</code></td><td><code>coroutineScope {}</code> 与 <code>withContext {}</code> 的结构化父容器封装</td></tr>
+        <tr><td>16</td><td><code>SafeCollector</code></td><td><code>kotlinx.coroutines.flow.internal</code></td><td>Flow 上下文保持与异常透明性哨兵；断点 <code>checkContext()</code></td></tr>
+        <tr><td>17</td><td><code>ChannelFlow</code></td><td><code>kotlinx.coroutines.flow.internal</code></td><td><code>flowOn</code> / <code>buffer</code> / <code>callbackFlow</code> 的底层异步 Channel 管线基类</td></tr>
+        <tr><td>18</td><td><code>StateFlowImpl</code></td><td><code>kotlinx.coroutines.flow</code></td><td>状态热流实现；通过 <code>updateState()</code> 原子比对 <code>equals()</code> 并唤醒槽位收集者</td></tr>
+        <tr><td>19</td><td><code>SharedFlowImpl</code></td><td><code>kotlinx.coroutines.flow</code></td><td>环形数组热广播流；管理 <code>replayIndex</code>、<code>minCollectorIndex</code> 与溢出策略</td></tr>
+        <tr><td>20</td><td><code>MutexImpl</code></td><td><code>kotlinx.coroutines.sync</code></td><td>基于无锁 <code>SemaphoreImpl</code>（permits=1）构建的协程非阻塞互斥锁；断点 <code>lock()</code> / <code>unlock()</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-6-6">
+  <h2>6.6 架构师级高频 QA（点击展开深度解答）</h2>
+
+  <details class="qa-item">
+    <summary>Q1：为什么 viewModelScope 内置的是 SupervisorJob() + Dispatchers.Main.immediate，而不是普通 Job() + Dispatchers.Main？</summary>
+    <div class="qa-body">
+      <p>两项选型都直击 Android 痛点：第一，一个 ViewModel 通常同时承载多个独立请求（如拉取用户信息、刷新红点、提交统计），使用 <code>SupervisorJob()</code> 确保某一个非关键协程失败不会把整个 <code>viewModelScope</code> 永久取消（否则页面后续点击彻底失效）；第二，ViewModel 方法绝大多数由主线程 UI 事件触发，<code>Main.immediate</code> 在已在主线程时免去一次 <code>Handler.post</code> 排队，避免白白推迟一帧（16.6ms）才触发 Loading 状态渲染。</p>
+    </div>
+  </details>
+
+  <details class="qa-item">
+    <summary>Q2：挂起函数真的“完全没有”性能开销吗？高频循环里写 suspend 需要注意什么？</summary>
+    <div class="qa-body">
+      <p>并非绝对零开销。非尾调用的 <code>suspend</code> 函数首次进入时会在堆上分配一个 <code>ContinuationImpl</code> 状态机对象；如果在每秒执行数十万次的紧密内层循环里无必要地把简单计算标记为 <code>suspend</code>，会带来可观的年轻代 GC 压力。优化原则：<strong>粗粒度挂起，细粒度纯同步</strong>——把批量数据计算放在一个 <code>withContext(Dispatchers.Default)</code> 内同步循环，仅定期检查 <code>ensureActive()</code>，避免每处理单个元素就切一次上下文。</p>
+    </div>
+  </details>
+
+  <details class="qa-item">
+    <summary>Q3：为什么官方不推荐用 StateFlow 发送 Toast、Snackbar 或页面导航等“一次性事件”？</summary>
+    <div class="qa-body">
+      <p>因为 <code>StateFlow</code> 的本质是<strong>粘性状态（replay = 1）</strong>且带去重。屏幕旋转重建后收集者会重复收到旧的 Toast 导致二次弹窗；如果用 <code>SharedFlow(replay = 0)</code>，在页面刚进入后台的瞬间发射事件又会被彻底丢弃。Google 官方架构指南推荐两种正解：要么<strong>将一次性事件建模为 UI State 中的待消费队列并在展示完毕后回调 ViewModel 移除（State 化）</strong>；要么在仅存在单一 UI 消费者时使用带缓冲的 <code>Channel&lt;UiEvent&gt;(Channel.BUFFERED)</code> 配合 <code>receiveAsFlow()</code> 保证精确消费一次且不丢消息。</p>
+    </div>
+  </details>
+
+  <details class="qa-item">
+    <summary>Q4：Jetpack Compose 中 LaunchedEffect 与 rememberCoroutineScope 的职责边界是什么？</summary>
+    <div class="qa-body">
+      <p><code>LaunchedEffect(key)</code> 用于<strong>声明式、随组合状态变化自动触发与重启的副作用</strong>（如首次进页加载数据、<code>userId</code> 变更时重新拉取）；<code>rememberCoroutineScope()</code> 用于<strong>非 Composable 上下文中的用户交互事件回调</strong>（如 <code>Button(onClick = { scope.launch { snackbarHostState.showSnackbar(...) } })</code>）。切勿在 Composable 函数体直接调用 <code>scope.launch</code>，否则每次重组（Recomposition）都会重复疯狂启动协程！</p>
+    </div>
+  </details>
+
+  <details class="qa-item">
+    <summary>Q5：开启 DebugProbes 或 -Dkotlinx.coroutines.debug 会有多大性能损耗？能在生产开启吗？</summary>
+    <div class="qa-body">
+      <p><code>-Dkotlinx.coroutines.debug</code> 会为每个协程生成递增 ID、拼接线程名并执行异步堆栈恢复（Stacktrace Recovery），在高频协程场景下会带来显著的异常对象构造与字符串拼接开销；<code>DebugProbes</code> 还会通过 ByteBuddy 字节码插桩追踪所有活跃协程（仅限 JVM/测试环境，Android ART 无法加载 Java Agent）。因此<strong>仅限 Debug 构建、单测或灰度诊断开启</strong>，生产 Release 包应关闭调试堆栈恢复以获取最高吞吐。</p>
+    </div>
+  </details>
+
+  <details class="qa-item">
+    <summary>Q6：Java 21 推出了 Virtual Threads（虚拟线程），Kotlin 协程还有存在价值吗？</summary>
+    <div class="qa-body">
+      <p>完全不可替代，且两者呈互补关系：首先，Android ART 生态与 Kotlin Multiplatform（iOS Native / JS / Wasm）并不具备 JVM 21 Virtual Threads；其次，Virtual Threads 本身仅解决了“低成本阻塞”，而 Kotlin 协程的核心竞争力在于<strong>编译期强制的显式挂起契约、结构化并发 Job 树、协作式取消原语、以及开箱即用的 <code>Flow</code> / <code>Channel</code> 响应式背压生态</strong>。在 JVM 21 服务端，还可以直接将虚拟线程执行器包装为 <code>Executors.newVirtualThreadPerTaskExecutor().asCoroutineDispatcher()</code> 充当协程的 <code>IO</code> 调度底座，强强联合。</p>
+    </div>
+  </details>
+</section>
+
+
+        <nav class="page-pager" aria-label="章节翻页">
+  <a class="pager-card" href="./05-flow-channel.html"><span class="pager-label">← 上一模块</span><span class="pager-title">模块五：Flow 冷流管线、StateFlow/SharedFlow 热流与 Channel 并发模型</span></a>
+  <a class="pager-card next" href="../index.html"><span class="pager-label">已读完全部模块 →</span><span class="pager-title">回到首页复习路线</span></a>
+</nav>
+
+        <footer class="manual-footer">
+          <p><strong>Kotlin 协程深度技术手册：从结构化并发到 JVM 字节码与 Android 性能调优</strong> · <a href="../index.html" style="color:var(--accent);text-decoration:none;font-weight:700;">返回全书索引首页</a></p>
+          <p>按 <code>⌘K</code> / <code>Ctrl+K</code> 可跨全部 6 个模块实时搜索任意源码类、算法与踩坑点。</p>
+        </footer>
+      </div>
+    </main>
+  </div>
+
+  <div id="search-modal" class="search-modal" role="dialog" aria-modal="true" aria-label="全站搜索">
+    <div class="search-dialog">
+      <div class="search-input-wrap">
+        <span>🔍</span>
+        <input id="search-input" type="text" data-hint="搜索源码类或问题：如 ContinuationImpl、CoroutineScheduler、SupervisorJob、flowOn、Mutex、NonCancellable..." placeholder="搜索源码类或问题：如 ContinuationImpl、CoroutineScheduler、SupervisorJob、flowOn、Mutex、NonCancellable..." autocomplete="off" />
+        <button id="search-close" class="icon-btn" type="button" style="height:28px;padding:0 10px;font-size:0.78rem;">ESC</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <button id="back-to-top" type="button" aria-label="返回顶部" title="返回顶部">↑</button>
+
+  <script src="../assets/search-index.js"></script>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/extra.js"></script>
+</body>
+</html>

@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="厘清协程与线程的本质边界，拆解 launch/async/withContext/runBlocking 四大构建器语义、CoroutineScope 结构化并发父子关系、CoroutineContext 四大元素及 CombinedContext 底层链表源码，以及 CoroutineStart 四大启动模式。" />
+  <title>模块一：协程核心抽象、CoroutineContext 与结构化并发 · Kotlin Coroutines 详解</title>
+  <link rel="stylesheet" href="../assets/styles.css" />
+</head>
+<body data-base="..">
+  <div id="reading-progress" aria-hidden="true"></div>
+
+  <header class="top-header">
+    <div class="header-left">
+      <button id="menu-btn" class="menu-btn" aria-label="打开目录">☰</button>
+      <a class="brand" href="../index.html">
+        <span>Kotlin Coroutines 详解</span>
+        <span class="brand-badge">kotlinx.coroutines 1.9 专家版</span>
+      </a>
+      <nav class="header-nav" aria-label="模块导航">
+        <a href="../index.html" class="">首页总览</a>
+        <a href="../pages/01-basics-structured.html" class="active">01 基础与结构化并发</a>
+        <a href="../pages/02-suspend-cps.html" class="">02 挂起与 CPS 状态机</a>
+        <a href="../pages/03-dispatchers-scheduler.html" class="">03 调度器与线程池引擎</a>
+        <a href="../pages/04-cancellation-exception.html" class="">04 取消与异常传播机制</a>
+        <a href="../pages/05-flow-channel.html" class="">05 Flow 热流与 Channel</a>
+        <a href="../pages/06-android-perf-pitfalls.html" class="">06 Android 调优与 Top 18 坑</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="全站搜索">
+        <span>🔍 <span class="search-text">全站搜索源码 / 踩坑...</span></span>
+        <span class="search-kbd">⌘K</span>
+      </button>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换主题">🌙 暗黑</button>
+    </div>
+  </header>
+
+  <div id="sidebar-overlay" class="sidebar-overlay"></div>
+
+  <div class="layout" id="top">
+    <aside id="sidebar" class="sidebar" aria-label="模块与本页目录">
+      <div class="sidebar-section-title">
+        <span>全书模块切换</span>
+        <span>6 篇</span>
+      </div>
+      <ul class="module-nav-list">
+        <li><a class="module-nav-link" href="../index.html"><span class="mod-num">🏠</span><span>返回手册首页总览</span></a></li>
+        <li><a class="module-nav-link current" href="./01-basics-structured.html"><span class="mod-num">01</span><span>基础与结构化并发</span></a></li>
+        <li><a class="module-nav-link " href="./02-suspend-cps.html"><span class="mod-num">02</span><span>挂起与 CPS 状态机</span></a></li>
+        <li><a class="module-nav-link " href="./03-dispatchers-scheduler.html"><span class="mod-num">03</span><span>调度器与线程池引擎</span></a></li>
+        <li><a class="module-nav-link " href="./04-cancellation-exception.html"><span class="mod-num">04</span><span>取消与异常传播机制</span></a></li>
+        <li><a class="module-nav-link " href="./05-flow-channel.html"><span class="mod-num">05</span><span>Flow 热流与 Channel</span></a></li>
+        <li><a class="module-nav-link " href="./06-android-perf-pitfalls.html"><span class="mod-num">06</span><span>Android 调优与 Top 18 坑</span></a></li>
+      </ul>
+      <div class="sidebar-section-title">
+        <span>本页大纲</span>
+        <span>模块 01</span>
+      </div>
+      <ul class="toc-list">
+        <li><a class="toc-link level-h2" href="#sec-1-1">1.1 协程本质：用户态协作式调度的轻量级计算单元</a></li>
+        <li><a class="toc-link level-h3" href="#sec-1-1-vs-thread">协程 vs 线程 vs 线程池：核心维度全景对比</a></li>
+        <li><a class="toc-link level-h2" href="#sec-1-2">1.2 四大协程构建器深度对比：launch / async / withContext / runBlocking</a></li>
+        <li><a class="toc-link level-h3" href="#sec-1-2-matrix">构建器语义矩阵与适用场景</a></li>
+        <li><a class="toc-link level-h3" href="#sec-1-2-practice">生产级代码范式：并发聚合 vs 串行切线程</a></li>
+        <li><a class="toc-link level-h2" href="#sec-1-3">1.3 CoroutineScope 与结构化并发（Structured Concurrency）</a></li>
+        <li><a class="toc-link level-h3" href="#sec-1-3-job-tree">Job 父子绑定源码剖析：initParentJob 如何建立双向引用</a></li>
+        <li><a class="toc-link level-h2" href="#sec-1-4">1.4 CoroutineContext 四大元素与 CombinedContext 底层链表源码</a></li>
+        <li><a class="toc-link level-h3" href="#sec-1-4-elements">CoroutineContext 四大核心元素</a></li>
+        <li><a class="toc-link level-h3" href="#sec-1-4-combined">+ 运算符与 CombinedContext 源码深度解析</a></li>
+        <li><a class="toc-link level-h2" href="#sec-1-5">1.5 CoroutineStart 四大启动模式与底层调度时机</a></li>
+        <li><a class="toc-link level-h3" href="#sec-1-5-modes">四大启动模式逐项拆解</a></li>
+        <li><a class="toc-link level-h3" href="#sec-1-5-code">UNDISPATCHED 与 LAZY 源码级行为验证</a></li>
+      </ul>
+    </aside>
+
+    <main class="main-content">
+      <div class="content-container">
+        <div class="breadcrumb">
+          <a href="../index.html">🏠 首页总览</a>
+          <span>/</span>
+          <span>模块 01 · 基础与结构化并发</span>
+        </div>
+
+        <section class="hero module-hero">
+          <div class="hero-tags">
+            <span class="hero-tag">PART 01 · 工程基石 (~20%)</span>
+            <span class="hero-tag">Kotlin 2.0</span><span class="hero-tag">kotlinx.coroutines 1.9</span>
+          </div>
+          <h1>模块一：协程核心抽象、CoroutineContext 与结构化并发</h1>
+          <p class="hero-desc">厘清协程与线程的本质边界，拆解 launch/async/withContext/runBlocking 四大构建器语义、CoroutineScope 结构化并发父子关系、CoroutineContext 四大元素及 CombinedContext 底层链表源码，以及 CoroutineStart 四大启动模式。</p>
+        </section>
+
+<section class="doc-section" id="sec-1-1">
+  <h2>1.1 协程本质：用户态协作式调度的轻量级计算单元</h2>
+  <p>在 JVM 与 Android 生态中，开发者常把 Kotlin 协程（Coroutines）通俗地称为“轻量级线程”，但从底层运行时视角看，这种类比并不精准。操作系统线程（OS Thread）由内核态调度器（如 Linux CFS）通过时钟中断执行<strong>抢占式切换</strong>，每个线程在 Android 上默认占用约 <strong>1MB 栈内存</strong>与完整的内核态上下文（寄存器、页表、TLB 刷新开销）；而 Kotlin 协程本身<strong>并不存在独立的内核调度实体</strong>，它本质上是<strong>Kotlin 编译器在字节码层面生成的状态机对象 + <code>kotlinx.coroutines</code> 在用户态编排的任务调度框架</strong>。</p>
+
+  <h3 id="sec-1-1-vs-thread">协程 vs 线程 vs 线程池：核心维度全景对比</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>对比维度</th>
+          <th>OS 线程 (<code>java.lang.Thread</code>)</th>
+          <th>传统线程池 (<code>ExecutorService</code>)</th>
+          <th>Kotlin 协程 (<code>kotlinx.coroutines</code>)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>调度层级</strong></td>
+          <td>操作系统内核态，抢占式时间片轮转</td>
+          <td>应用层队列 + 内核态线程执行</td>
+          <td>用户态协作式挂起（CPS 回调状态机）+ 底层池化调度</td>
+        </tr>
+        <tr>
+          <td><strong>内存占用</strong></td>
+          <td>每线程约 512KB–1MB 原生栈内存，千级线程即触发 OOM</td>
+          <td>受限于核心/最大线程数，阻塞 I/O 仍会占满全部工作线程</td>
+          <td>单个挂起协程仅占几十至数百字节堆对象（<code>ContinuationImpl</code>），单机轻松承载 10 万+ 并发</td>
+        </tr>
+        <tr>
+          <td><strong>阻塞语义</strong></td>
+          <td><code>Thread.sleep</code> / <code>Socket.read</code> 阻塞整条线程，CPU 无法复用于其他任务</td>
+          <td>阻塞任务长期霸占 Worker 线程，引发队列积压与饥饿</td>
+          <td><code>suspend</code> 挂起立即归还底层线程去执行其他协程，恢复后可在原线程或目标线程继续</td>
+        </tr>
+        <tr>
+          <td><strong>生命周期与取消</strong></td>
+          <td><code>Thread.interrupt()</code> 弱约束，极易产生孤儿线程泄漏</td>
+          <td><code>Future.cancel()</code> 缺乏父子级联语义，多任务协同困难</td>
+          <td><strong>结构化并发</strong>：Job 树绑定作用域，取消自动向下级联、异常默认双向传播</td>
+        </tr>
+        <tr>
+          <td><strong>异步编程模型</strong></td>
+          <td>回调地狱 / <code>CompletableFuture</code> 链式嵌套，难以使用 <code>try-catch</code></td>
+          <td>跨线程异常丢失、调用栈断裂</td>
+          <td>同步顺序代码风格编写异步逻辑，完整支持 <code>try / catch / finally</code> 与栈帧恢复</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout note">
+    <div class="callout-title">📌 架构师视角：为什么说“协程没有消除线程，而是极大提升了线程的利用率”？</div>
+    <p>协程代码最终依然跑在 JVM 线程上（如 Android 主线程 <code>Looper.getMainLooper()</code> 或 <code>CoroutineScheduler</code> 的 Worker 线程）。协程的核心红利在于<strong>将“等待 I/O 或定时器的空闲时间”与“物理线程的占有权”彻底解耦</strong>：当协程遇到挂起点（如 Retrofit 网络请求、<code>delay()</code>、<code>Mutex.lock()</code>），它保存当前局部变量与状态编号 <code>label</code> 到堆上的 <code>Continuation</code> 对象后立即 <code>return COROUTINE_SUSPENDED</code>，释放线程资源；待异步事件完成，再通过 <code>Dispatcher</code> 重新派发恢复执行。</p>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-1-2">
+  <h2>1.2 四大协程构建器深度对比：launch / async / withContext / runBlocking</h2>
+  <p>启动或切换协程的核心入口是协程构建器（Coroutine Builders）。生产环境中 80% 的并发 bug 源于混淆构建器的<strong>返回值语义、阻塞特性与异常处理行为</strong>。</p>
+
+  <h3 id="sec-1-2-matrix">构建器语义矩阵与适用场景</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>构建器</th>
+          <th>是否挂起函数</th>
+          <th>是否阻塞当前线程</th>
+          <th>返回值类型</th>
+          <th>异常默认行为</th>
+          <th>核心适用场景</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>CoroutineScope.launch</code></td>
+          <td>否（扩展函数）</td>
+          <td>否</td>
+          <td><code>Job</code></td>
+          <td>立即沿 Job 树向上传播，未捕获则交给 CEH 或崩溃</td>
+          <td>无返回值的并发任务（Fire-and-forget，如 UI 点击、埋点上报、启动 Flow 收集）</td>
+        </tr>
+        <tr>
+          <td><code>CoroutineScope.async</code></td>
+          <td>否（扩展函数）</td>
+          <td>否</td>
+          <td><code>Deferred&lt;T&gt;</code></td>
+          <td><strong>根协程</strong>延迟到 <code>await()</code> 抛出；<strong>子协程</strong>同时立刻取消父协程（详见模块四）</td>
+          <td>需要并发计算并聚合结果（必须配合 <code>await()</code> / <code>awaitAll()</code>）</td>
+        </tr>
+        <tr>
+          <td><code>withContext</code></td>
+          <td><strong>是</strong>（<code>suspend</code>）</td>
+          <td>否（仅挂起当前协程）</td>
+          <td>直接返回 <code>T</code></td>
+          <td>原地同步风格抛出，可直接被外层 <code>try-catch</code> 捕获</td>
+          <td>切换调度器（如 <code>Dispatchers.IO</code>）、串行安全切线程、<code>NonCancellable</code> 清理</td>
+        </tr>
+        <tr>
+          <td><code>runBlocking</code></td>
+          <td>否（顶层函数）</td>
+          <td><strong>是（阻塞调用线程）</strong></td>
+          <td>直接返回 <code>T</code></td>
+          <td>直接向调用线程同步抛出异常</td>
+          <td>仅限 <code>main()</code> 入口或非协程测试桥接；<strong>严禁在 Android 主线程或 <code>suspend</code> 内调用</strong></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="sec-1-2-practice">生产级代码范式：并发聚合 vs 串行切线程</h3>
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>DashboardRepository.kt — coroutineScope + async 并发聚合与 main-safe withContext</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">package com.example.app.data
+
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+
+class DashboardRepository(
+    private val api: DashboardApi,
+    private val dao: DashboardDao,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO // 构造函数注入，便于单元测试替换 TestDispatcher
+) {
+    /**
+     * 主线程安全（Main-Safe）挂起函数：
+     * 内部通过 withContext(ioDispatcher) 封装阻塞/磁盘工作，调用方可在 Dispatchers.Main 安全直调。
+     */
+    suspend fun loadHomeSnapshot(userId: String): HomeSnapshot = withContext(ioDispatcher) {
+        // 使用 coroutineScope 建立结构化并发边界：两个请求真正并行，且任一失败自动取消另一个
+        coroutineScope {
+            val profileDeferred = async { api.fetchProfile(userId) }
+            val feedDeferred = async { api.fetchFeed(userId, page = 1) }
+
+            val profile = profileDeferred.await()
+            val feed = feedDeferred.await()
+
+            dao.cacheSnapshot(profile, feed)
+            HomeSnapshot(profile = profile, feed = feed)
+        }
+    }
+}</code></pre>
+  </div>
+
+  <div class="callout warn">
+    <div class="callout-title">⚠️ 性能与反模式警示：串行 <code>async { }.await()</code> 与滥用 <code>runBlocking</code></div>
+    <ul>
+      <li><strong>伪并发反模式</strong>：写成 <code>val a = async { f1() }.await(); val b = async { f2() }.await()</code> 完全退化为串行执行，且多分配了两个 <code>DeferredCoroutine</code> 对象——只需切线程时应直接使用 <code>withContext</code>，需要并发时必须先启动全部 <code>async</code> 再统一 <code>await()</code>。</li>
+      <li><strong><code>runBlocking</code> 死锁炸弹</strong>：在 Android 主线程调用 <code>runBlocking { withContext(Dispatchers.Main) { ... } }</code> 会 100% 死锁主线程（外层阻塞 Looper，内层消息永远无法被消费）；在单线程或受限线程池协程内调用 <code>runBlocking</code> 同样会引发线程池饥饿死锁。</li>
+    </ul>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-1-3">
+  <h2>1.3 CoroutineScope 与结构化并发（Structured Concurrency）</h2>
+  <p>结构化并发是 Kotlin 协程区别于传统异步回调与裸线程池的灵魂设计。它的核心契约只有四条铁律，全部由 <code>CoroutineScope</code> 持有的 <code>Job</code> 父子层级树（<code>ChildHandleNode</code> 双向链表）强制保证：</p>
+  <ol>
+    <li><strong>作用域即生命周期边界</strong>：每个协程必须在明确的 <code>CoroutineScope</code> 中启动，禁止无主的野生任务（因此生产代码应严禁使用 <code>GlobalScope</code>）。</li>
+    <li><strong>父等子完成</strong>：父协程在自身代码体执行完后，会进入 <code>Completing</code> 状态，必须等待所有子协程全部结束才会最终进入 <code>Completed</code> 状态。</li>
+    <li><strong>取消向下级联</strong>：父 <code>Job.cancel()</code> 会遍历其内部 <code>NodeList</code>，将取消信号递归广播给每一个活跃子协程。</li>
+    <li><strong>异常默认双向传播</strong>：普通 <code>Job</code> 下，任一子协程抛出非 <code>CancellationException</code> 异常，会先向上通知父协程取消，父协程再向下取消所有兄弟协程（<code>SupervisorJob</code> 除外）。</li>
+  </ol>
+
+  <h3 id="sec-1-3-job-tree">Job 父子绑定源码剖析：<code>initParentJob</code> 如何建立双向引用</h3>
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>kotlinx.coroutines/AbstractCoroutine.kt &amp; JobSupport.kt（核心逻辑精简）</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">// 1. 创建新协程时，合并父 Scope 的 CoroutineContext 与本次构建器传入的 context
+public fun CoroutineScope.newCoroutineContext(context: CoroutineContext): CoroutineContext {
+    val combined = foldCopies(coroutineContext, context, true)
+    val debug = if (DEBUG) combined + CoroutineId(COROUTINE_ID.incrementAndGet()) else combined
+    // 若未指定 Dispatcher，默认补齐 Dispatchers.Default
+    return if (combined !== Dispatchers.Default &amp;&amp; combined[ContinuationInterceptor] == null)
+        debug + Dispatchers.Default else debug
+}
+
+// 2. AbstractCoroutine 初始化时，将自身注册为 parent Job 的子节点
+internal fun initParentJob(parent: Job?) {
+    if (parent == null) {
+        parentHandle = NonDisposableHandle // 根协程，无父节点
+        return
+    }
+    parent.start() // 确保 LAZY 状态的父协程被激活
+    // 核心：在 parent 的 state.list 中插入 ChildHandleNode(this)
+    val handle = parent.attachChild(this)
+    parentHandle = handle
+    // 若当前子协程在绑定期间已完成，立即摘除引用防止父 Job 内存泄漏
+    if (isCompleted) {
+        handle.dispose()
+        parentHandle = NonDisposableHandle
+    }
+}</code></pre>
+  </div>
+
+  <div class="callout source">
+    <div class="callout-title">🔍 源码关键洞见：为什么 <code>launch(Job())</code> 会彻底破坏结构化并发？</div>
+    <p>查看 <code>newCoroutineContext</code> 与 <code>StandaloneCoroutine</code> 构造函数可知：新协程的 <code>parent</code> 取自合并后 <code>newContext[Job]</code>。如果你写了 <code>scope.launch(Job()) { ... }</code>，参数里的匿名 <code>Job()</code> 会通过 <code>+</code> 运算符<strong>覆盖</strong>掉 <code>scope.coroutineContext[Job]</code>！结果新协程挂载到这个无主的匿名 <code>Job</code> 下，与原 <code>scope</code> 彻底断绝父子关系——当页面销毁触发 <code>scope.cancel()</code> 时，这个子协程浑然不知，直接演变成内存泄漏与后台幽灵任务。</p>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-1-4">
+  <h2>1.4 CoroutineContext 四大元素与 CombinedContext 底层链表源码</h2>
+  <p><code>CoroutineContext</code> 是一个<strong>不可变（Immutable）、类型安全的异构集合（Indexed Set）</strong>，底层行为既像 <code>Map&lt;Key&lt;*&gt;, Element&gt;</code>，又通过持久化链表节点实现了零数组拷贝的高效组合。每个 <code>Element</code> 本身也是单元素的 <code>CoroutineContext</code>。</p>
+
+  <h3 id="sec-1-4-elements">CoroutineContext 四大核心元素</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>元素类型</th>
+          <th>Key 标识</th>
+          <th>核心职责</th>
+          <th>典型实例</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Job</strong></td>
+          <td><code>Job.Key</code></td>
+          <td>控制协程生命周期、状态机流转（New/Active/Completing/Cancelling/Cancelled/Completed）与父子层级树</td>
+          <td><code>Job()</code>、<code>SupervisorJob()</code>、<code>Deferred</code></td>
+        </tr>
+        <tr>
+          <td><strong>ContinuationInterceptor</strong></td>
+          <td><code>ContinuationInterceptor.Key</code></td>
+          <td>拦截续体恢复过程，决定协程代码在哪个线程或线程池执行</td>
+          <td><code>Dispatchers.Main</code>、<code>IO</code>、<code>Default</code>、<code>Unconfined</code></td>
+        </tr>
+        <tr>
+          <td><strong>CoroutineName</strong></td>
+          <td><code>CoroutineName.Key</code></td>
+          <td>为协程赋予可读名称，在日志、线程名（开启 <code>-Dkotlinx.coroutines.debug</code>）与堆栈中定位问题</td>
+          <td><code>CoroutineName("OrderSyncWorker")</code></td>
+        </tr>
+        <tr>
+          <td><strong>CoroutineExceptionHandler</strong></td>
+          <td><code>CoroutineExceptionHandler.Key</code></td>
+          <td>兜底处理根协程未捕获的异常（仅对根 <code>launch</code> / <code>actor</code> 生效）</td>
+          <td><code>CoroutineExceptionHandler { ctx, e -&gt; ... }</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="sec-1-4-combined"><code>+</code> 运算符与 <code>CombinedContext</code> 源码深度解析</h3>
+  <p>当你写下 <code>SupervisorJob() + Dispatchers.IO + CoroutineName("Sync")</code> 时，Kotlin 标准库通过 <code>CoroutineContext.plus</code> 构造出一棵严格左倾的单向链表 <code>CombinedContext(left, element)</code>。注意其中的精妙设计：<strong><code>ContinuationInterceptor</code> 永远被强制移动到链表的最右端（表头）</strong>，从而让每一次挂起恢复时的 <code>context[ContinuationInterceptor]</code> 查找都达到 <strong>O(1)</strong> 时间复杂度！</p>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>kotlin/coroutines/CoroutineContext.kt &amp; CoroutineContextImpl.kt（标准库真实实现）</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">public operator fun plus(context: CoroutineContext): CoroutineContext =
+    if (context === EmptyCoroutineContext) this else // 零开销快速路径
+        context.fold(this) { acc, element -&gt;
+            // 1. 若右侧 element 的 key 已存在于 acc，先将其从左侧移除（右侧覆盖左侧）
+            val removed = acc.minusKey(element.key)
+            if (removed === EmptyCoroutineContext) element else {
+                // 2. 性能优化核心：永远把 ContinuationInterceptor 放在链表最外层（element 位置）
+                val interceptor = removed[ContinuationInterceptor]
+                if (interceptor == null) {
+                    CombinedContext(removed, element)
+                } else {
+                    val left = removed.minusKey(ContinuationInterceptor)
+                    if (left === EmptyCoroutineContext) {
+                        CombinedContext(element, interceptor)
+                    } else {
+                        CombinedContext(CombinedContext(left, element), interceptor)
+                    }
+                }
+            }
+        }
+
+// 查找逻辑：尾递归/循环向左遍历，若查找 ContinuationInterceptor 第一次比较即 O(1) 命中
+override fun &lt;E : Element&gt; get(key: Key&lt;E&gt;): E? {
+    var cur = this
+    while (true) {
+        cur.element[key]?.let { return it }
+        val next = cur.left
+        if (next is CombinedContext) {
+            cur = next
+        } else {
+            return next[key]
+        }
+    }
+}</code></pre>
+  </div>
+
+  <div class="diagram-card">
+    <svg viewBox="0 0 920 390" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="结构化并发 Job 父子层级树与 CombinedContext 左倾链表架构图">
+      <defs>
+        <marker id="arrow-sky-1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+        </marker>
+        <marker id="arrow-emerald-1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
+        </marker>
+        <marker id="arrow-amber-1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24" />
+        </marker>
+      </defs>
+
+      <!-- Background Canvas -->
+      <rect x="0" y="0" width="920" height="390" rx="14" fill="#0f172a" />
+
+      <!-- Left Zone: Structured Concurrency Job Tree -->
+      <rect x="20" y="18" width="420" height="354" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1.5" />
+      <text x="38" y="44" fill="#38bdf8" font-size="13" font-weight="700" font-family="sans-serif">A. 结构化并发：Job 父子双向绑定树 (NodeList)</text>
+
+      <!-- Root Scope -->
+      <rect x="110" y="64" width="240" height="58" rx="8" fill="#0c4a6e" stroke="#38bdf8" stroke-width="1.5" />
+      <text x="230" y="87" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700" font-family="monospace">viewModelScope (Root)</text>
+      <text x="230" y="107" text-anchor="middle" fill="#bae6fd" font-size="11" font-family="monospace">SupervisorJob + Main.immediate</text>
+
+      <!-- Child 1 & Child 2 -->
+      <line x1="175" y1="122" x2="125" y2="168" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow-sky-1)" />
+      <line x1="285" y1="122" x2="335" y2="168" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow-sky-1)" />
+
+      <rect x="38" y="172" width="174" height="56" rx="8" fill="#1e1b4b" stroke="#a78bfa" stroke-width="1.5" />
+      <text x="125" y="195" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700" font-family="monospace">launch (Job #1)</text>
+      <text x="125" y="214" text-anchor="middle" fill="#ddd6fe" font-size="10.5" font-family="sans-serif">parentHandle → Root</text>
+
+      <rect x="248" y="172" width="174" height="56" rx="8" fill="#064e3b" stroke="#34d399" stroke-width="1.5" />
+      <text x="335" y="195" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700" font-family="monospace">launch (Job #2)</text>
+      <text x="335" y="214" text-anchor="middle" fill="#a7f3d0" font-size="10.5" font-family="sans-serif">独立隔离（Supervisor）</text>
+
+      <!-- Grandchildren under Job #1 -->
+      <line x1="95" y1="228" x2="82" y2="274" stroke="#34d399" stroke-width="1.6" marker-end="url(#arrow-emerald-1)" />
+      <line x1="155" y1="228" x2="178" y2="274" stroke="#34d399" stroke-width="1.6" marker-end="url(#arrow-emerald-1)" />
+
+      <rect x="32" y="278" width="102" height="46" rx="7" fill="#0f172a" stroke="#64748b" stroke-width="1.2" />
+      <text x="83" y="299" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="700" font-family="monospace">async A</text>
+      <text x="83" y="315" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="sans-serif">ChildHandle</text>
+
+      <rect x="144" y="278" width="102" height="46" rx="7" fill="#0f172a" stroke="#64748b" stroke-width="1.2" />
+      <text x="195" y="299" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="700" font-family="monospace">async B</text>
+      <text x="195" y="315" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="sans-serif">ChildHandle</text>
+
+      <text x="230" y="352" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="sans-serif">父 Job.cancel() 沿 NodeList 级联取消全部活跃子节点；父等待所有子完成</text>
+
+      <!-- Right Zone: CombinedContext Linked List -->
+      <rect x="460" y="18" width="440" height="354" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1.5" />
+      <text x="478" y="44" fill="#fbbf24" font-size="13" font-weight="700" font-family="sans-serif">B. CombinedContext 左倾链表 (Interceptor 永居表头 O(1))</text>
+
+      <text x="478" y="70" fill="#cbd5e1" font-size="11" font-family="monospace">Job() + Dispatchers.IO + CoroutineName("Sync") + CEH</text>
+
+      <!-- Outer CombinedContext Node 3 -->
+      <rect x="484" y="88" width="392" height="62" rx="8" fill="#451a03" stroke="#fbbf24" stroke-width="1.6" />
+      <text x="500" y="110" fill="#fde68a" font-size="11.5" font-weight="700" font-family="monospace">CombinedContext #3 (入口引用 · 表头)</text>
+      <text x="500" y="132" fill="#f8fafc" font-size="11" font-family="monospace">element = Dispatchers.IO</text>
+      <rect x="742" y="115" width="120" height="22" rx="4" fill="#d97706" />
+      <text x="802" y="130" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="700" font-family="sans-serif">O(1) 拦截器快路径</text>
+
+      <line x1="600" y1="150" x2="600" y2="176" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#arrow-amber-1)" />
+      <text x="612" y="167" fill="#fbbf24" font-size="10.5" font-family="monospace">.left</text>
+
+      <!-- Node 2 -->
+      <rect x="484" y="180" width="392" height="54" rx="8" fill="#172554" stroke="#60a5fa" stroke-width="1.4" />
+      <text x="500" y="201" fill="#93c5fd" font-size="11.5" font-weight="700" font-family="monospace">CombinedContext #2</text>
+      <text x="500" y="221" fill="#e2e8f0" font-size="11" font-family="monospace">element = CoroutineExceptionHandler (CEH)</text>
+
+      <line x1="600" y1="234" x2="600" y2="260" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow-sky-1)" />
+      <text x="612" y="251" fill="#38bdf8" font-size="10.5" font-family="monospace">.left</text>
+
+      <!-- Node 1 -->
+      <rect x="484" y="264" width="392" height="62" rx="8" fill="#0f172a" stroke="#34d399" stroke-width="1.4" />
+      <text x="500" y="285" fill="#6ee7b7" font-size="11.5" font-weight="700" font-family="monospace">CombinedContext #1 (最内层节点)</text>
+      <text x="500" y="306" fill="#e2e8f0" font-size="11" font-family="monospace">left = Job()  |  element = CoroutineName("Sync")</text>
+
+      <text x="680" y="352" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="sans-serif">不可变持久化结构：子协程追加元素仅包装外层节点，线程安全无拷贝</text>
+    </svg>
+    <div class="diagram-caption">图 1-1：结构化并发 Job 父子层级树（左）与 CombinedContext 拦截器置顶左倾链表（右）</div>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-1-5">
+  <h2>1.5 CoroutineStart 四大启动模式与底层调度时机</h2>
+  <p><code>launch(start = ...)</code> 与 <code>async(start = ...)</code> 均支持通过 <code>CoroutineStart</code> 枚举精确控制协程从“创建”到“真正进入调度队列”之间的时机以及取消窗口。</p>
+
+  <h3 id="sec-1-5-modes">四大启动模式逐项拆解</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>启动模式</th>
+          <th>启动时机</th>
+          <th>进入协程体前可否取消</th>
+          <th>首个挂起点前运行线程</th>
+          <th>核心工程应用场景</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>DEFAULT</code></td>
+          <td>立即提交给 <code>Dispatcher</code> 异步调度</td>
+          <td><strong>可以</strong>（在真正派发执行前 <code>cancel()</code> 会直接跳过协程体）</td>
+          <td>目标 <code>Dispatcher</code> 线程</td>
+          <td>95% 的常规场景默认选项</td>
+        </tr>
+        <tr>
+          <td><code>LAZY</code></td>
+          <td>惰性创建（处于 <code>New</code> 状态），直到显式调用 <code>start()</code> / <code>join()</code> / <code>await()</code></td>
+          <td><strong>可以</strong>（尚未启动直接取消则彻底不执行）</td>
+          <td>目标 <code>Dispatcher</code> 线程</td>
+          <td>按需计算、先组装 DAG 依赖关系再统一触发、避免无意义的预请求</td>
+        </tr>
+        <tr>
+          <td><code>ATOMIC</code></td>
+          <td>立即提交调度，但在<strong>首个挂起点之前不可被取消</strong></td>
+          <td><strong>不可以</strong>（即使创建后立刻 <code>cancel()</code>，也会强制执行至第一个挂起点）</td>
+          <td>目标 <code>Dispatcher</code> 线程</td>
+          <td>极少数需要保证资源初始化代码（如 <code>try { acquire() } finally { release() }</code>）原子执行的场景</td>
+        </tr>
+        <tr>
+          <td><code>UNDISPATCHED</code></td>
+          <td><strong>立即在当前调用线程同步执行</strong>，直至遇到第一个真正的挂起点</td>
+          <td><strong>不可以</strong>（未经过初始 dispatch，直接同步进入函数体）</td>
+          <td><strong>当前调用线程</strong>（挂起恢复后才切回目标 <code>Dispatcher</code>）</td>
+          <td>优化首帧/点击事件零延迟响应、消除 <code>Main</code> 切 <code>Main</code> 的无谓队列排队（类似 <code>Main.immediate</code>）</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="sec-1-5-code"><code>UNDISPATCHED</code> 与 <code>LAZY</code> 源码级行为验证</h3>
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>CoroutineStartDemo.kt — UNDISPATCHED 线程漂移现象与 LAZY 陷阱</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">// 1. UNDISPATCHED：第一个挂起点前同步跑在调用线程，恢复后切到指定的 Dispatchers.IO
+fun demoUndispatched(scope: CoroutineScope) {
+    // 假设当前在 Android Main 线程
+    scope.launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+        // [Main 线程] 立即同步执行！可安全读取 View 状态而无需等待一次 Post 调度
+        val query = searchEditText.text.toString()
+
+        // 遇到第一个真正挂起点：协程挂起，释放 Main 线程
+        val result = api.search(query)
+
+        // [DefaultDispatcher-worker-N (IO)] 恢复后正式运行在指定的 Dispatchers.IO！
+        saveSearchHistory(result)
+    }
+    // 注意：上面代码在第一个挂起点之前的部分，在这一行执行之前就已经跑完了
+}
+
+// 2. LAZY 经典陷阱：直接 await() 会导致串行，必须先全部 start() 再 await()
+suspend fun demoLazyParallel() = coroutineScope {
+    val taskA = async(start = CoroutineStart.LAZY) { computeA() }
+    val taskB = async(start = CoroutineStart.LAZY) { computeB() }
+
+    // 关键！如果不调用 start()，taskA.await() 会阻塞到 A 完成才去启动 B（退化为串行）
+    taskA.start()
+    taskB.start()
+    Pair(taskA.await(), taskB.await())
+}</code></pre>
+  </div>
+
+  <div class="callout tip">
+    <div class="callout-title">💡 选型黄金法则</div>
+    <p>默认始终使用 <code>CoroutineStart.DEFAULT</code>。在 Android 主线程上若想减少一次 <code>Handler.post</code> 帧延迟，优先使用 <code>Dispatchers.Main.immediate</code>（它是 <code>viewModelScope</code> 和 <code>lifecycleScope</code> 的内置默认调度器），比 <code>UNDISPATCHED</code> 更安全，因为它在非主线程调用时仍会自动切回主线程，不会意外在子线程触碰 UI。</p>
+  </div>
+</section>
+
+
+        <nav class="page-pager" aria-label="章节翻页">
+  <a class="pager-card" href="../index.html"><span class="pager-label">← 返回门户</span><span class="pager-title">手册首页总览</span></a>
+  <a class="pager-card next" href="./02-suspend-cps.html"><span class="pager-label">下一模块 →</span><span class="pager-title">模块二：挂起函数底层原理——CPS 变换与状态机反编译</span></a>
+</nav>
+
+        <footer class="manual-footer">
+          <p><strong>Kotlin 协程深度技术手册：从结构化并发到 JVM 字节码与 Android 性能调优</strong> · <a href="../index.html" style="color:var(--accent);text-decoration:none;font-weight:700;">返回全书索引首页</a></p>
+          <p>按 <code>⌘K</code> / <code>Ctrl+K</code> 可跨全部 6 个模块实时搜索任意源码类、算法与踩坑点。</p>
+        </footer>
+      </div>
+    </main>
+  </div>
+
+  <div id="search-modal" class="search-modal" role="dialog" aria-modal="true" aria-label="全站搜索">
+    <div class="search-dialog">
+      <div class="search-input-wrap">
+        <span>🔍</span>
+        <input id="search-input" type="text" data-hint="搜索源码类或问题：如 ContinuationImpl、CoroutineScheduler、SupervisorJob、flowOn、Mutex、NonCancellable..." placeholder="搜索源码类或问题：如 ContinuationImpl、CoroutineScheduler、SupervisorJob、flowOn、Mutex、NonCancellable..." autocomplete="off" />
+        <button id="search-close" class="icon-btn" type="button" style="height:28px;padding:0 10px;font-size:0.78rem;">ESC</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <button id="back-to-top" type="button" aria-label="返回顶部" title="返回顶部">↑</button>
+
+  <script src="../assets/search-index.js"></script>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/extra.js"></script>
+</body>
+</html>

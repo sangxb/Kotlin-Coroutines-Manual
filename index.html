@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="面向 Android 与 Kotlin 资深工程师的体系化深度手册。基于 Kotlin 2.0 &amp; kotlinx.coroutines 1.9 源码基准，以 20% 工程规范 + 80% 底层内核 的黄金比例，逐层剖解 CPS 状态机反编译、CoroutineScheduler 工作窃取引擎、双向异常传播、Flow/Channel 响应式背压，以及线上高频踩坑 Top 18。" />
+  <title>Kotlin 协程深度技术手册：从结构化并发到 JVM 字节码与 Android 性能调优 · 主入口门户</title>
+  <link rel="stylesheet" href="./assets/styles.css" />
+</head>
+<body data-base=".">
+  <div id="reading-progress" aria-hidden="true"></div>
+
+  <header class="top-header">
+    <div class="header-left">
+      <a class="brand" href="./index.html">
+        <span>Kotlin Coroutines 详解</span>
+        <span class="brand-badge">kotlinx.coroutines 1.9 专家版</span>
+      </a>
+      <nav class="header-nav" aria-label="模块导航">
+        <a href="./index.html" class="active">首页总览</a>
+        <a href="./pages/01-basics-structured.html" class="">01 基础与结构化并发</a>
+        <a href="./pages/02-suspend-cps.html" class="">02 挂起与 CPS 状态机</a>
+        <a href="./pages/03-dispatchers-scheduler.html" class="">03 调度器与线程池引擎</a>
+        <a href="./pages/04-cancellation-exception.html" class="">04 取消与异常传播机制</a>
+        <a href="./pages/05-flow-channel.html" class="">05 Flow 热流与 Channel</a>
+        <a href="./pages/06-android-perf-pitfalls.html" class="">06 Android 调优与 Top 18 坑</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="全站搜索">
+        <span>🔍 <span class="search-text">全站搜索 6 大模块...</span></span>
+        <span class="search-kbd">⌘K</span>
+      </button>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换主题">🌙 暗黑</button>
+    </div>
+  </header>
+
+  <div class="layout portal-layout" id="top">
+    <main class="portal-main">
+      <section class="hero">
+        <div class="hero-tags"><span class="hero-tag">Kotlin 2.0 / Coroutines 1.9</span><span class="hero-tag">Kotlin 实战 + JVM 源码剖析</span><span class="hero-tag">CPS 状态机 · Work-Stealing</span><span class="hero-tag">6 大独立专题 · 离线零 CDN</span></div>
+        <h1>Kotlin 协程深度技术手册：从结构化并发到 JVM 字节码与 Android 性能调优</h1>
+        <p class="hero-desc">面向 Android 与 Kotlin 资深工程师的体系化深度手册。基于 <strong>Kotlin 2.0 &amp; kotlinx.coroutines 1.9</strong> 源码基准，以 <strong>20% 工程规范 + 80% 底层内核</strong> 的黄金比例，逐层剖解 CPS 状态机反编译、CoroutineScheduler 工作窃取引擎、双向异常传播、Flow/Channel 响应式背压，以及线上高频踩坑 Top 18。</p>
+        <div class="hero-stats"><div class="stat-card"><span class="stat-num">6 篇</span><span class="stat-label">独立深度专题</span></div><div class="stat-card"><span class="stat-num">6 幅</span><span class="stat-label">矢量架构与状态机图</span></div><div class="stat-card"><span class="stat-num">Top 18</span><span class="stat-label">线上高频踩坑避雷</span></div><div class="stat-card"><span class="stat-num">20 类</span><span class="stat-label">核心源码索引 & QA</span></div></div>
+      </section>
+
+      <div class="portal-section-head">
+        <h2>📚 核心专题手册目录（点击模块或小节直达）</h2>
+        <span>每篇独立成页，配备左侧大纲 + 上下章联动 + 全站跨页检索</span>
+      </div>
+
+      <section class="module-grid">
+        
+        <article class="module-card">
+          <div class="module-card-top">
+            <span class="module-card-num">MODULE 01</span>
+            <span class="module-weight">核心抽象与规范 · ~20%</span>
+          </div>
+          <h3><a href="./pages/01-basics-structured.html" style="color:inherit;text-decoration:none;">模块一：协程核心抽象、CoroutineContext 与结构化并发</a></h3>
+          <p>厘清协程与线程的本质边界，拆解 launch/async/withContext/runBlocking 四大构建器语义、CoroutineScope 结构化并发父子关系、CoroutineContext 四大元素及 CombinedContext 底层链表源码，以及 CoroutineStart 四大启动模式。</p>
+          <div class="module-topics"><span class="topic-chip">Structured Concurrency</span><span class="topic-chip">CoroutineContext</span><span class="topic-chip">CombinedContext</span><span class="topic-chip">CoroutineStart</span><span class="topic-chip">Job Tree</span></div>
+          <ul style="list-style:none;padding:10px 12px;margin:0 0 14px;background:var(--bg-subtle);border-radius:8px;border:1px solid var(--border-color);">
+            <li style="margin-bottom:3px;"><a href="./pages/01-basics-structured.html#sec-1-1" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 1.1 协程本质：用户态协作式调度的轻量级计算单元</a></li><li style="margin-bottom:3px;"><a href="./pages/01-basics-structured.html#sec-1-2" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 1.2 四大协程构建器深度对比：launch / async / withContext / runBlocking</a></li><li style="margin-bottom:3px;"><a href="./pages/01-basics-structured.html#sec-1-3" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 1.3 CoroutineScope 与结构化并发（Structured Concurrency）</a></li><li style="margin-bottom:3px;"><a href="./pages/01-basics-structured.html#sec-1-4" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 1.4 CoroutineContext 四大元素与 CombinedContext 底层链表源码</a></li><li style="margin-bottom:3px;"><a href="./pages/01-basics-structured.html#sec-1-5" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 1.5 CoroutineStart 四大启动模式与底层调度时机</a></li>
+          </ul>
+          <a class="module-card-cta" href="./pages/01-basics-structured.html" style="text-decoration:none;">
+            <span>进入独立精讲手册（5 大专题）</span>
+            <span>→</span>
+          </a>
+        </article>
+        <article class="module-card">
+          <div class="module-card-top">
+            <span class="module-card-num core">MODULE 02</span>
+            <span class="module-weight">字节码与续体内核 · ~18%</span>
+          </div>
+          <h3><a href="./pages/02-suspend-cps.html" style="color:inherit;text-decoration:none;">模块二：挂起函数底层原理——CPS 变换与状态机反编译</a></h3>
+          <p>从 Kotlin 编译器 CPS 续体传递变换出发，逐行对照反编译后的 ContinuationImpl 状态机源码（label、COROUTINE_SUSPENDED、局部变量 Spill），深挖 BaseContinuationImpl.resumeWith() 外层 while 循环防 StackOverflow 原理与 suspendCancellableCoroutine 回调桥接规范。</p>
+          <div class="module-topics"><span class="topic-chip">CPS Transform</span><span class="topic-chip">ContinuationImpl</span><span class="topic-chip">COROUTINE_SUSPENDED</span><span class="topic-chip">BaseContinuationImpl</span><span class="topic-chip">suspendCancellableCoroutine</span></div>
+          <ul style="list-style:none;padding:10px 12px;margin:0 0 14px;background:var(--bg-subtle);border-radius:8px;border:1px solid var(--border-color);">
+            <li style="margin-bottom:3px;"><a href="./pages/02-suspend-cps.html#sec-2-1" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 2.1 CPS 续体传递变换（Continuation-Passing Style）编译器内核</a></li><li style="margin-bottom:3px;"><a href="./pages/02-suspend-cps.html#sec-2-2" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 2.2 ContinuationImpl 反编译状态机源码逐行精读</a></li><li style="margin-bottom:3px;"><a href="./pages/02-suspend-cps.html#sec-2-3" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 2.3 BaseContinuationImpl.resumeWith()：外层 while 循环如何避免 StackOverflow</a></li><li style="margin-bottom:3px;"><a href="./pages/02-suspend-cps.html#sec-2-4" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 2.4 回调桥接规范：suspendCancellableCoroutine 与防重复 resume</a></li>
+          </ul>
+          <a class="module-card-cta" href="./pages/02-suspend-cps.html" style="text-decoration:none;">
+            <span>进入独立精讲手册（4 大专题）</span>
+            <span>→</span>
+          </a>
+        </article>
+        <article class="module-card">
+          <div class="module-card-top">
+            <span class="module-card-num core">MODULE 03</span>
+            <span class="module-weight">并发调度源码 · ~16%</span>
+          </div>
+          <h3><a href="./pages/03-dispatchers-scheduler.html" style="color:inherit;text-decoration:none;">模块三：Dispatchers 调度器与 CoroutineScheduler 工作窃取引擎</a></h3>
+          <p>剖析 Dispatchers.Main 与 Main.immediate 的帧级差异、Default 与 IO 共享同一 CoroutineScheduler 的线程复用架构、Work-Stealing 本地/全局队列窃取算法、limitedParallelism() 并发隔离、Android HandlerDispatcher 源码与 Unconfined 陷阱。</p>
+          <div class="module-topics"><span class="topic-chip">CoroutineScheduler</span><span class="topic-chip">Work-Stealing</span><span class="topic-chip">Main.immediate</span><span class="topic-chip">limitedParallelism</span><span class="topic-chip">HandlerDispatcher</span></div>
+          <ul style="list-style:none;padding:10px 12px;margin:0 0 14px;background:var(--bg-subtle);border-radius:8px;border:1px solid var(--border-color);">
+            <li style="margin-bottom:3px;"><a href="./pages/03-dispatchers-scheduler.html#sec-3-1" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 3.1 四大内置调度器与 Main vs Main.immediate 帧级差异</a></li><li style="margin-bottom:3px;"><a href="./pages/03-dispatchers-scheduler.html#sec-3-2" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 3.2 Default 与 IO 共享 CoroutineScheduler 源码与 Work-Stealing 引擎</a></li><li style="margin-bottom:3px;"><a href="./pages/03-dispatchers-scheduler.html#sec-3-3" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 3.3 limitedParallelism() 并发隔离与线程池治理</a></li><li style="margin-bottom:3px;"><a href="./pages/03-dispatchers-scheduler.html#sec-3-4" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 3.4 Android HandlerDispatcher 源码解析与 Unconfined 陷阱</a></li>
+          </ul>
+          <a class="module-card-cta" href="./pages/03-dispatchers-scheduler.html" style="text-decoration:none;">
+            <span>进入独立精讲手册（4 大专题）</span>
+            <span>→</span>
+          </a>
+        </article>
+        <article class="module-card">
+          <div class="module-card-top">
+            <span class="module-card-num core">MODULE 04</span>
+            <span class="module-weight">取消与异常状态机 · ~16%</span>
+          </div>
+          <h3><a href="./pages/04-cancellation-exception.html" style="color:inherit;text-decoration:none;">模块四：协作式取消、双向异常传播与 Supervisor 隔离状态机</a></h3>
+          <p>彻底攻克协程最易踩坑的容错内核：协作式取消原语、CancellationException 静默规则、双向异常传播机制、SupervisorJob vs supervisorScope 隔离边界、CEH 生效 3 铁律与 async 根/子协程差异，内置交互式异常与取消传播模拟器。</p>
+          <div class="module-topics"><span class="topic-chip">CancellationException</span><span class="topic-chip">SupervisorJob</span><span class="topic-chip">supervisorScope</span><span class="topic-chip">CEH 3 铁律</span><span class="topic-chip">NonCancellable</span><span class="topic-chip">交互模拟器</span></div>
+          <ul style="list-style:none;padding:10px 12px;margin:0 0 14px;background:var(--bg-subtle);border-radius:8px;border:1px solid var(--border-color);">
+            <li style="margin-bottom:3px;"><a href="./pages/04-cancellation-exception.html#sec-4-1" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 4.1 协作式取消（Cooperative Cancellation）与 Job 生命周期状态机</a></li><li style="margin-bottom:3px;"><a href="./pages/04-cancellation-exception.html#sec-4-2" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 4.2 CancellationException 静默规则与“吞取消”致命反模式</a></li><li style="margin-bottom:3px;"><a href="./pages/04-cancellation-exception.html#sec-4-3" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 4.3 双向异常传播机制与 SupervisorJob / supervisorScope 隔离边界</a></li><li style="margin-bottom:3px;"><a href="./pages/04-cancellation-exception.html#sec-4-4" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 4.4 CoroutineExceptionHandler (CEH) 生效 3 铁律与 async 根/子差异</a></li><li style="margin-bottom:3px;"><a href="./pages/04-cancellation-exception.html#sec-4-5" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 4.5 交互式实验室：协程异常与取消传播模拟器</a></li>
+          </ul>
+          <a class="module-card-cta" href="./pages/04-cancellation-exception.html" style="text-decoration:none;">
+            <span>进入独立精讲手册（5 大专题）</span>
+            <span>→</span>
+          </a>
+        </article>
+        <article class="module-card">
+          <div class="module-card-top">
+            <span class="module-card-num perf">MODULE 05</span>
+            <span class="module-weight">数据流与背压 · ~15%</span>
+          </div>
+          <h3><a href="./pages/05-flow-channel.html" style="color:inherit;text-decoration:none;">模块五：Flow 冷流管线、StateFlow/SharedFlow 热流与 Channel 并发模型</a></h3>
+          <p>从冷流收集本质与 flowOn 异步切换切入，系统对比 buffer/conflate/collectLatest/flatMapLatest 背压策略、StateFlow 与 SharedFlow 参数矩阵、Android repeatOnLifecycle 规范与 Channel/callbackFlow 桥接，内置交互式背压与冷热流决策器。</p>
+          <div class="module-topics"><span class="topic-chip">Flow & flowOn</span><span class="topic-chip">Backpressure</span><span class="topic-chip">StateFlow</span><span class="topic-chip">SharedFlow</span><span class="topic-chip">repeatOnLifecycle</span><span class="topic-chip">callbackFlow</span><span class="topic-chip">交互决策器</span></div>
+          <ul style="list-style:none;padding:10px 12px;margin:0 0 14px;background:var(--bg-subtle);border-radius:8px;border:1px solid var(--border-color);">
+            <li style="margin-bottom:3px;"><a href="./pages/05-flow-channel.html#sec-5-1" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 5.1 Flow 冷流本质与 flowOn 线程切换管线源码</a></li><li style="margin-bottom:3px;"><a href="./pages/05-flow-channel.html#sec-5-2" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 5.2 背压与并发转换操作符深度对比矩阵</a></li><li style="margin-bottom:3px;"><a href="./pages/05-flow-channel.html#sec-5-3" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 5.3 热流 StateFlow vs SharedFlow 与 stateIn/shareIn 黄金配置</a></li><li style="margin-bottom:3px;"><a href="./pages/05-flow-channel.html#sec-5-4" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 5.4 Android 生命周期感知收集：repeatOnLifecycle 彻底替代 launchWhenStarted</a></li><li style="margin-bottom:3px;"><a href="./pages/05-flow-channel.html#sec-5-5" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 5.5 Channel 并发队列与 callbackFlow 异步回调流桥接</a></li><li style="margin-bottom:3px;"><a href="./pages/05-flow-channel.html#sec-5-6" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 5.6 交互式实验室：Flow 背压与冷热流架构决策器</a></li>
+          </ul>
+          <a class="module-card-cta" href="./pages/05-flow-channel.html" style="text-decoration:none;">
+            <span>进入独立精讲手册（6 大专题）</span>
+            <span>→</span>
+          </a>
+        </article>
+        <article class="module-card">
+          <div class="module-card-top">
+            <span class="module-card-num perf">MODULE 06</span>
+            <span class="module-weight">性能调优与避雷 · ~15%</span>
+          </div>
+          <h3><a href="./pages/06-android-perf-pitfalls.html" style="color:inherit;text-decoration:none;">模块六：Android 协程性能优化、4 维排障与线上踩坑 Top 18</a></h3>
+          <p>落地 Android 端 viewModelScope/lifecycleScope/Retrofit/Room 工程规范、Mutex 协程锁替代 synchronized 防死锁、4 维故障诊断决策树、可按症状筛选的线上高频踩坑 Top 18、20 大核心源码类索引表以及架构师高频 QA。</p>
+          <div class="module-topics"><span class="topic-chip">viewModelScope</span><span class="topic-chip">Mutex vs synchronized</span><span class="topic-chip">Top 18 踩坑</span><span class="topic-chip">20 类源码索引</span><span class="topic-chip">架构师 QA</span></div>
+          <ul style="list-style:none;padding:10px 12px;margin:0 0 14px;background:var(--bg-subtle);border-radius:8px;border:1px solid var(--border-color);">
+            <li style="margin-bottom:3px;"><a href="./pages/06-android-perf-pitfalls.html#sec-6-1" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 6.1 Android 协程架构规范：Scope、Retrofit、Room 与虚拟时间单测</a></li><li style="margin-bottom:3px;"><a href="./pages/06-android-perf-pitfalls.html#sec-6-2" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 6.2 并发状态保护：Mutex 协程锁替代 synchronized 防死锁与饥饿</a></li><li style="margin-bottom:3px;"><a href="./pages/06-android-perf-pitfalls.html#sec-6-3" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 6.3 协程故障 4 维排障决策树与 DebugProbes 线上诊断</a></li><li style="margin-bottom:3px;"><a href="./pages/06-android-perf-pitfalls.html#sec-6-4" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 6.4 线上高频踩坑 Top 18（按症状一键筛选）</a></li><li style="margin-bottom:3px;"><a href="./pages/06-android-perf-pitfalls.html#sec-6-5" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 6.5 核心源码类断点索引表（20 大必读类）</a></li><li style="margin-bottom:3px;"><a href="./pages/06-android-perf-pitfalls.html#sec-6-6" style="color:var(--text-secondary);text-decoration:none;font-size:0.82rem;">▸ 6.6 架构师级高频 QA（点击展开深度解答）</a></li>
+          </ul>
+          <a class="module-card-cta" href="./pages/06-android-perf-pitfalls.html" style="text-decoration:none;">
+            <span>进入独立精讲手册（6 大专题）</span>
+            <span>→</span>
+          </a>
+        </article>
+      </section>
+
+      <div class="portal-section-head">
+        <h2>🧭 进阶学习路线推荐（新手 → 专家）</h2>
+        <span>按阶段系统吃透核心原理与线上实战</span>
+      </div>
+
+      <section class="roadmap-grid">
+        <div class="roadmap-card"><div class="roadmap-step">STAGE 01 · 核心抽象与编译器魔法</div><h4>模块 01–02：结构化并发与 CPS 状态机</h4><p>先吃透 CoroutineScope、CoroutineContext 链表结构与 4 大启动模式，再直接反编译 suspend 函数看清 label 状态机与 BaseContinuationImpl.resumeWith() 栈帧复用机制。</p></div><div class="roadmap-card"><div class="roadmap-step">STAGE 02 · 调度引擎与故障隔离内核</div><h4>模块 03–04：CoroutineScheduler 与异常传播</h4><p>深入 Default/IO 共享线程池的 Work-Stealing 工作窃取算法，并通过交互式模拟器彻底掌握协作式取消、SupervisorJob 隔离边界、CEH 生效 3 铁律与 async 异常语义。</p></div><div class="roadmap-card"><div class="roadmap-step">STAGE 03 · 响应式流与生产级调优</div><h4>模块 05–06：Flow/Channel 与 Android 避坑 Top 18</h4><p>系统对比冷流/热流与背压策略，落地 repeatOnLifecycle、Mutex 协程锁与 4 维排障决策树，建立线上零泄漏、零 ANR、零静默异常的工程防线。</p></div>
+      </section>
+
+      <footer class="manual-footer" style="margin-top:42px;">
+        <p><strong>Kotlin 协程深度技术手册：从结构化并发到 JVM 字节码与 Android 性能调优</strong> · 零外部 CDN 依赖 · 本地离线双击 <code>index.html</code> 与 GitHub Pages 均完美运行</p>
+        <p>快捷操作：按 <code>⌘K</code> / <code>Ctrl+K</code> 跨全站 6 大模块秒搜源码类名与排障关键词。</p>
+      </footer>
+    </main>
+  </div>
+
+  <div id="search-modal" class="search-modal" role="dialog" aria-modal="true" aria-label="全站搜索">
+    <div class="search-dialog">
+      <div class="search-input-wrap">
+        <span>🔍</span>
+        <input id="search-input" type="text" data-hint="搜索源码类或问题：如 ContinuationImpl、CoroutineScheduler、SupervisorJob、flowOn、Mutex、NonCancellable..." placeholder="搜索源码类或问题：如 ContinuationImpl、CoroutineScheduler、SupervisorJob、flowOn、Mutex、NonCancellable..." autocomplete="off" />
+        <button id="search-close" class="icon-btn" type="button" style="height:28px;padding:0 10px;font-size:0.78rem;">ESC</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <button id="back-to-top" type="button" aria-label="返回顶部" title="返回顶部">↑</button>
+
+  <script src="./assets/search-index.js"></script>
+  <script src="./assets/app.js"></script>
+</body>
+</html>

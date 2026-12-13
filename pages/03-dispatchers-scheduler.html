@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="剖析 Dispatchers.Main 与 Main.immediate 的帧级差异、Default 与 IO 共享同一 CoroutineScheduler 的线程复用架构、Work-Stealing 本地/全局队列窃取算法、limitedParallelism() 并发隔离、Android HandlerDispatcher 源码与 Unconfined 陷阱。" />
+  <title>模块三：Dispatchers 调度器与 CoroutineScheduler 工作窃取引擎 · Kotlin Coroutines 详解</title>
+  <link rel="stylesheet" href="../assets/styles.css" />
+</head>
+<body data-base="..">
+  <div id="reading-progress" aria-hidden="true"></div>
+
+  <header class="top-header">
+    <div class="header-left">
+      <button id="menu-btn" class="menu-btn" aria-label="打开目录">☰</button>
+      <a class="brand" href="../index.html">
+        <span>Kotlin Coroutines 详解</span>
+        <span class="brand-badge">kotlinx.coroutines 1.9 专家版</span>
+      </a>
+      <nav class="header-nav" aria-label="模块导航">
+        <a href="../index.html" class="">首页总览</a>
+        <a href="../pages/01-basics-structured.html" class="">01 基础与结构化并发</a>
+        <a href="../pages/02-suspend-cps.html" class="">02 挂起与 CPS 状态机</a>
+        <a href="../pages/03-dispatchers-scheduler.html" class="active">03 调度器与线程池引擎</a>
+        <a href="../pages/04-cancellation-exception.html" class="">04 取消与异常传播机制</a>
+        <a href="../pages/05-flow-channel.html" class="">05 Flow 热流与 Channel</a>
+        <a href="../pages/06-android-perf-pitfalls.html" class="">06 Android 调优与 Top 18 坑</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="全站搜索">
+        <span>🔍 <span class="search-text">全站搜索源码 / 踩坑...</span></span>
+        <span class="search-kbd">⌘K</span>
+      </button>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换主题">🌙 暗黑</button>
+    </div>
+  </header>
+
+  <div id="sidebar-overlay" class="sidebar-overlay"></div>
+
+  <div class="layout" id="top">
+    <aside id="sidebar" class="sidebar" aria-label="模块与本页目录">
+      <div class="sidebar-section-title">
+        <span>全书模块切换</span>
+        <span>6 篇</span>
+      </div>
+      <ul class="module-nav-list">
+        <li><a class="module-nav-link" href="../index.html"><span class="mod-num">🏠</span><span>返回手册首页总览</span></a></li>
+        <li><a class="module-nav-link " href="./01-basics-structured.html"><span class="mod-num">01</span><span>基础与结构化并发</span></a></li>
+        <li><a class="module-nav-link " href="./02-suspend-cps.html"><span class="mod-num">02</span><span>挂起与 CPS 状态机</span></a></li>
+        <li><a class="module-nav-link current" href="./03-dispatchers-scheduler.html"><span class="mod-num">03</span><span>调度器与线程池引擎</span></a></li>
+        <li><a class="module-nav-link " href="./04-cancellation-exception.html"><span class="mod-num">04</span><span>取消与异常传播机制</span></a></li>
+        <li><a class="module-nav-link " href="./05-flow-channel.html"><span class="mod-num">05</span><span>Flow 热流与 Channel</span></a></li>
+        <li><a class="module-nav-link " href="./06-android-perf-pitfalls.html"><span class="mod-num">06</span><span>Android 调优与 Top 18 坑</span></a></li>
+      </ul>
+      <div class="sidebar-section-title">
+        <span>本页大纲</span>
+        <span>模块 03</span>
+      </div>
+      <ul class="toc-list">
+        <li><a class="toc-link level-h2" href="#sec-3-1">3.1 四大内置调度器与 Main vs Main.immediate 帧级差异</a></li>
+        <li><a class="toc-link level-h3" href="#sec-3-1-overview">四大调度器核心参数对比表</a></li>
+        <li><a class="toc-link level-h3" href="#sec-3-1-main-immediate">Dispatchers.Main vs Dispatchers.Main.immediate：差之毫厘，掉帧一帧</a></li>
+        <li><a class="toc-link level-h2" href="#sec-3-2">3.2 Default 与 IO 共享 CoroutineScheduler 源码与 Work-Stealing 引擎</a></li>
+        <li><a class="toc-link level-h3" href="#sec-3-2-why-share">为什么要共享同一个线程池？（“零线程切换”黑科技）</a></li>
+        <li><a class="toc-link level-h3" href="#sec-3-2-workstealing">Work-Stealing 任务拉取的 5 级优先级源码逻辑</a></li>
+        <li><a class="toc-link level-h2" href="#sec-3-3">3.3 limitedParallelism() 并发隔离与线程池治理</a></li>
+        <li><a class="toc-link level-h3" href="#sec-3-3-io-vs-default">核心差异：IO.limitedParallelism vs Default.limitedParallelism</a></li>
+        <li><a class="toc-link level-h2" href="#sec-3-4">3.4 Android HandlerDispatcher 源码解析与 Unconfined 陷阱</a></li>
+        <li><a class="toc-link level-h3" href="#sec-3-4-handler">HandlerContext 如何对接 Android Looper 与 VSYNC 异步消息？</a></li>
+        <li><a class="toc-link level-h3" href="#sec-3-4-unconfined">Dispatchers.Unconfined 底层机制与三大生产陷阱</a></li>
+      </ul>
+    </aside>
+
+    <main class="main-content">
+      <div class="content-container">
+        <div class="breadcrumb">
+          <a href="../index.html">🏠 首页总览</a>
+          <span>/</span>
+          <span>模块 03 · 调度器与线程池引擎</span>
+        </div>
+
+        <section class="hero module-hero">
+          <div class="hero-tags">
+            <span class="hero-tag">PART 03 · 调度引擎 (~16%)</span>
+            <span class="hero-tag">Kotlin 2.0</span><span class="hero-tag">kotlinx.coroutines 1.9</span>
+          </div>
+          <h1>模块三：Dispatchers 调度器与 CoroutineScheduler 工作窃取引擎</h1>
+          <p class="hero-desc">剖析 Dispatchers.Main 与 Main.immediate 的帧级差异、Default 与 IO 共享同一 CoroutineScheduler 的线程复用架构、Work-Stealing 本地/全局队列窃取算法、limitedParallelism() 并发隔离、Android HandlerDispatcher 源码与 Unconfined 陷阱。</p>
+        </section>
+
+<section class="doc-section" id="sec-3-1">
+  <h2>3.1 四大内置调度器与 Main vs Main.immediate 帧级差异</h2>
+  <p><code>CoroutineDispatcher</code> 继承自 <code>ContinuationInterceptor</code>，其核心职责非常纯粹：在协程启动或挂起恢复时，通过 <code>interceptContinuation()</code> 把原始 <code>Continuation</code> 包装成 <code>DispatchedContinuation</code>，决定是<strong>直接同步执行</strong>还是<strong>将任务投递到目标线程池/消息队列</strong>。</p>
+
+  <h3 id="sec-3-1-overview">四大调度器核心参数对比表</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>调度器</th>
+          <th>底层线程引擎</th>
+          <th>默认并发上限</th>
+          <th>核心适用负载</th>
+          <th>工程禁忌</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>Dispatchers.Main</code></td>
+          <td>Android <code>Handler(Looper.getMainLooper())</code></td>
+          <td>1（主线程）</td>
+          <td>UI 渲染、LiveData/StateFlow 更新、View 操作</td>
+          <td>严禁磁盘 I/O、数据库读写、大 JSON 解析（引发 ANR/掉帧）</td>
+        </tr>
+        <tr>
+          <td><code>Dispatchers.Main.immediate</code></td>
+          <td>同上，重写 <code>isDispatchNeeded()</code> 判断当前线程</td>
+          <td>1（主线程）</td>
+          <td><code>viewModelScope</code> / <code>lifecycleScope</code> 默认调度器，减少一次 <code>Handler.post</code></td>
+          <td>在 <code>RecyclerView</code> 滚动回调内同步重入需防布局重入异常</td>
+        </tr>
+        <tr>
+          <td><code>Dispatchers.Default</code></td>
+          <td>共享 <code>CoroutineScheduler</code>（非阻塞任务标记）</td>
+          <td><code>max(CPU核数, 2)</code></td>
+          <td>CPU 密集型计算（排序、DiffUtil、加密、图像滤镜、Protobuf/JSON 解析）</td>
+          <td>严禁执行阻塞 I/O（会饿死全部 CPU 计算协程）</td>
+        </tr>
+        <tr>
+          <td><code>Dispatchers.IO</code></td>
+          <td><strong>与 Default 共享同一个 <code>CoroutineScheduler</code></strong>（阻塞标记）</td>
+          <td><code>max(64, CPU核数)</code></td>
+          <td>阻塞式磁盘读写、文件拷贝、JDBC/SQLite、同步网络调用</td>
+          <td>高并发纯计算任务勿盲目丢进 IO，过多线程会导致严重上下文切换抖动</td>
+        </tr>
+        <tr>
+          <td><code>Dispatchers.Unconfined</code></td>
+          <td>无固定线程池（调用线程同步启动 + 恢复线程继续）</td>
+          <td>无限制</td>
+          <td>极少数底层测试、无线程亲和性的纯回调转发</td>
+          <td><strong>禁止用于常规业务代码</strong>（线程不可预测，易触发跨线程操作 UI 崩溃）</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="sec-3-1-main-immediate"><code>Dispatchers.Main</code> vs <code>Dispatchers.Main.immediate</code>：差之毫厘，掉帧一帧</h3>
+  <p>在 Android 上，即便当前代码已经运行在主线程，<code>launch(Dispatchers.Main)</code> 依然会强制调用 <code>handler.post(block)</code>，将代码块排到主线程 <code>MessageQueue</code> 尾部——如果此时队列里正排着一次 <code>Choreographer</code> 绘制消息，你的 UI 更新会被白白推迟到<strong>下一帧（+16.6ms）</strong>！</p>
+  <p>而 <code>Dispatchers.Main.immediate</code> 通过 <code>isDispatchNeeded</code> 检查 <code>Looper.myLooper() != handler.looper</code>：如果已在主线程，直接返回 <code>false</code>，<strong>零排队同步立即执行</strong>；若当前在后台线程，则返回 <code>true</code> 并安全投递回主线程。</p>
+</section>
+
+<section class="doc-section" id="sec-3-2">
+  <h2>3.2 Default 与 IO 共享 CoroutineScheduler 源码与 Work-Stealing 引擎</h2>
+  <p>很多工程师误以为 <code>Dispatchers.Default</code> 和 <code>Dispatchers.IO</code> 是两个独立的 Java <code>ThreadPoolExecutor</code>。大错特错！在 <code>kotlinx.coroutines</code> 底层，它们由同一个高性能线程池引擎 <strong><code>CoroutineScheduler</code></strong> 驱动（实例名为 <code>DefaultScheduler</code>）。</p>
+
+  <h3 id="sec-3-2-why-share">为什么要共享同一个线程池？（“零线程切换”黑科技）</h3>
+  <p>考虑最常见的业务链路：先在 <code>Default</code> 解析参数 → 切到 <code>IO</code> 读磁盘 → 再切回 <code>Default</code> 做数据聚合。如果两者是独立线程池，每次 <code>withContext</code> 都必然伴随两次线程上下文切换、内核态 <code>futex</code> 唤醒与 CPU L1/L2 Cache 失效。</p>
+  <p>由于共享 <code>CoroutineScheduler</code>，<code>Default</code> 与 <code>IO</code> 的唯一区别只是任务携带的元数据标记不同：</p>
+  <ul>
+    <li><code>Default</code> 提交的任务标记为 <code>TASK_NON_BLOCKING</code>，受限于 <code>corePoolSize</code>（CPU 核数）个并发许可（CPU Permits）。</li>
+    <li><code>IO</code> 通过 <code>UnlimitedIoScheduler</code> / <code>LimitingDispatcher</code> 提交的任务标记为 <code>TASK_PROBABLY_BLOCKING</code>，受限于 64 个（可配置）并发上限。</li>
+    <li><strong>线程无缝复用</strong>：当某个正在执行 <code>Default</code> 任务的 Worker 遇到 <code>withContext(Dispatchers.IO)</code> 时，如果仍有空闲许可，<strong>当前同一个物理线程可以直接原地继续跑 IO 代码</strong>，只需将其状态位从 <code>CPU_ACQUIRED</code> 切换为 <code>BLOCKING</code> 并归还 1 个 CPU 许可给调度器去唤醒其他线程——彻底消除线程切换开销！</li>
+  </ul>
+
+  <div class="diagram-card">
+    <svg viewBox="0 0 920 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="CoroutineScheduler Work-Stealing 工作窃取线程池架构图">
+      <defs>
+        <marker id="arr-sky-3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+        </marker>
+        <marker id="arr-amb-3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24" />
+        </marker>
+        <marker id="arr-grn-3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
+        </marker>
+        <marker id="arr-pur-3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#a78bfa" />
+        </marker>
+      </defs>
+
+      <rect x="0" y="0" width="920" height="430" rx="14" fill="#0f172a" />
+      <text x="26" y="32" fill="#f8fafc" font-size="14" font-weight="700" font-family="sans-serif">CoroutineScheduler 共享线程池 &amp; Work-Stealing 工作窃取引擎架构</text>
+
+      <!-- Top Dispatchers -->
+      <rect x="30" y="50" width="260" height="54" rx="8" fill="#172554" stroke="#38bdf8" stroke-width="1.5" />
+      <text x="160" y="72" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700" font-family="monospace">Dispatchers.Default</text>
+      <text x="160" y="92" text-anchor="middle" fill="#93c5fd" font-size="10.5" font-family="monospace">TASK_NON_BLOCKING · Permits = CPU 核数</text>
+
+      <rect x="330" y="50" width="260" height="54" rx="8" fill="#451a03" stroke="#fbbf24" stroke-width="1.5" />
+      <text x="460" y="72" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700" font-family="monospace">Dispatchers.IO</text>
+      <text x="460" y="92" text-anchor="middle" fill="#fde68a" font-size="10.5" font-family="monospace">TASK_PROBABLY_BLOCKING · max(64, CPU)</text>
+
+      <rect x="630" y="50" width="260" height="54" rx="8" fill="#1e1b4b" stroke="#a78bfa" stroke-width="1.5" />
+      <text x="760" y="72" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700" font-family="monospace">IO.limitedParallelism(N)</text>
+      <text x="760" y="92" text-anchor="middle" fill="#ddd6fe" font-size="10.5" font-family="monospace">独立并发视图 · 不受全局 64 上限挤压</text>
+
+      <!-- Arrows to Global Queues -->
+      <line x1="160" y1="104" x2="210" y2="142" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arr-sky-3)" />
+      <line x1="460" y1="104" x2="550" y2="142" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#arr-amb-3)" />
+      <line x1="760" y1="104" x2="670" y2="142" stroke="#a78bfa" stroke-width="1.8" marker-end="url(#arr-pur-3)" />
+
+      <!-- Global Queues Zone -->
+      <rect x="30" y="146" width="415" height="62" rx="8" fill="#1e293b" stroke="#38bdf8" stroke-width="1.4" />
+      <text x="48" y="169" fill="#38bdf8" font-size="12" font-weight="700" font-family="monospace">globalCpuQueue (LockFreeTaskQueue · FIFO)</text>
+      <text x="48" y="191" fill="#cbd5e1" font-size="10.5" font-family="sans-serif">外部线程提交或本地队列溢出时的 CPU 计算任务全局无锁队列</text>
+
+      <rect x="475" y="146" width="415" height="62" rx="8" fill="#1e293b" stroke="#fbbf24" stroke-width="1.4" />
+      <text x="493" y="169" fill="#fbbf24" font-size="12" font-weight="700" font-family="monospace">globalBlockingQueue (LockFreeTaskQueue · FIFO)</text>
+      <text x="493" y="191" fill="#cbd5e1" font-size="10.5" font-family="sans-serif">阻塞型 I/O 任务全局无锁队列，触发 Worker 弹性扩容（上限 2097150）</text>
+
+      <!-- Workers Pool Container -->
+      <rect x="30" y="236" width="860" height="174" rx="10" fill="#162033" stroke="#334155" stroke-width="1.5" />
+      <text x="48" y="260" fill="#34d399" font-size="12.5" font-weight="700" font-family="sans-serif">Shared Worker Threads (DefaultDispatcher-worker-1..N) — 本地队列优先级 + 随机窃取</text>
+
+      <!-- Worker 1 -->
+      <rect x="48" y="276" width="250" height="114" rx="8" fill="#0f172a" stroke="#34d399" stroke-width="1.5" />
+      <text x="64" y="297" fill="#34d399" font-size="11.5" font-weight="700" font-family="monospace">Worker #1 [CPU_ACQUIRED]</text>
+      <rect x="64" y="307" width="218" height="24" rx="4" fill="#064e3b" />
+      <text x="173" y="323" text-anchor="middle" fill="#a7f3d0" font-size="10.5" font-family="monospace">lastScheduledTask (LIFO 热点槽)</text>
+      <rect x="64" y="337" width="218" height="24" rx="4" fill="#1e293b" stroke="#475569" />
+      <text x="173" y="353" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-family="monospace">WorkQueue[128] 环形数组 (本地 FIFO)</text>
+      <text x="64" y="380" fill="#94a3b8" font-size="10" font-family="sans-serif">满 128 时卸载一半到 globalQueue</text>
+
+      <!-- Stealing arrow between Worker 1 and Worker 2 -->
+      <path d="M 338 349 L 302 349" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arr-grn-3)" />
+      <text x="320" y="339" text-anchor="middle" fill="#6ee7b7" font-size="9.5" font-weight="700" font-family="sans-serif">窃取</text>
+
+      <!-- Worker 2 -->
+      <rect x="340" y="276" width="250" height="114" rx="8" fill="#0f172a" stroke="#fbbf24" stroke-width="1.5" />
+      <text x="356" y="297" fill="#fbbf24" font-size="11.5" font-weight="700" font-family="monospace">Worker #2 [BLOCKING]</text>
+      <rect x="356" y="307" width="218" height="24" rx="4" fill="#451a03" />
+      <text x="465" y="323" text-anchor="middle" fill="#fde68a" font-size="10.5" font-family="monospace">执行磁盘/网络阻塞 I/O</text>
+      <rect x="356" y="337" width="218" height="24" rx="4" fill="#1e293b" stroke="#475569" />
+      <text x="465" y="353" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-family="monospace">WorkQueue[128] (空 → 窃取其他 Worker)</text>
+      <text x="356" y="380" fill="#94a3b8" font-size="10" font-family="sans-serif">归还 CPU Permit 后唤醒新线程防饿死</text>
+
+      <!-- Worker 3 -->
+      <rect x="626" y="276" width="246" height="114" rx="8" fill="#0f172a" stroke="#64748b" stroke-width="1.4" stroke-dasharray="4,3" />
+      <text x="642" y="297" fill="#94a3b8" font-size="11.5" font-weight="700" font-family="monospace">Worker #N [PARKING / DORMANT]</text>
+      <text x="642" y="322" fill="#cbd5e1" font-size="10.5" font-family="sans-serif">• 无任务时入栈 parkedWorkersStack</text>
+      <text x="642" y="342" fill="#cbd5e1" font-size="10.5" font-family="sans-serif">• LockSupport.parkNanos(60s) 休眠</text>
+      <text x="642" y="362" fill="#cbd5e1" font-size="10.5" font-family="sans-serif">• 空闲超 60s 自动销毁回收栈内存</text>
+      <text x="642" y="381" fill="#38bdf8" font-size="10" font-family="monospace">64-bit controlState 原子管理全池状态</text>
+
+      <!-- Pull arrows from global queues -->
+      <line x1="173" y1="208" x2="173" y2="272" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#arr-sky-3)" />
+      <line x1="530" y1="208" x2="475" y2="272" stroke="#fbbf24" stroke-width="1.6" marker-end="url(#arr-amb-3)" />
+    </svg>
+    <div class="diagram-caption">图 3-1：CoroutineScheduler 共享线程池、本地 128 槽 WorkQueue 与 Work-Stealing 工作窃取架构图</div>
+  </div>
+
+  <h3 id="sec-3-2-workstealing">Work-Stealing 任务拉取的 5 级优先级源码逻辑</h3>
+  <p><code>CoroutineScheduler.Worker</code> 在寻找下一个待执行任务时，高度借鉴了 Go Runtime 调度器与 ForkJoinPool 的局部性优化思路：</p>
+  <ol>
+    <li><strong>优先命中 <code>lastScheduledTask</code>（LIFO 单槽缓存）</strong>：刚刚由当前 Worker 派发出来的续体任务，其内存数据最热（仍在当前 CPU 核心的 L1 Cache 中），立即消费可实现极致的缓存命中率。</li>
+    <li><strong>本地无锁环形数组 <code>WorkQueue[128]</code>（FIFO）</strong>：每个 Worker 独享固定 128 容量的 <code>AtomicReferenceArray&lt;Task?&gt;</code>，本线程读写几乎零竞争；超出 128 时批量卸载一半到全局队列。</li>
+    <li><strong>周期性检查全局队列防饥饿</strong>：避免本地 LIFO 乒乓调度导致全局队列中的老任务长期饿死，每隔若干次调度优先从 <code>globalCpuQueue</code> / <code>globalBlockingQueue</code> 拉取。</li>
+    <li><strong>随机窃取其他 Worker 的本地队列（Work-Stealing）</strong>：当自身本地与全局队列皆空时，从随机起点遍历其他 Worker 的 <code>WorkQueue</code>，使用 CAS 从队头偷走等待最久的任务。</li>
+    <li><strong>入栈休眠（<code>PARKING</code>）与 60s 回收</strong>：全部窃取失败后，通过无锁 Treiber Stack 压入 <code>parkedWorkersStack</code>，调用 <code>LockSupport.parkNanos(idleWorkerKeepAliveNs)</code> 挂起线程；空闲满 60 秒后若超出核心线程数则进入 <code>TERMINATED</code> 自动销毁。</li>
+  </ol>
+</section>
+
+<section class="doc-section" id="sec-3-3">
+  <h2>3.3 limitedParallelism() 并发隔离与线程池治理</h2>
+  <p>在 <code>kotlinx.coroutines 1.6+</code> 引入 <code>CoroutineDispatcher.limitedParallelism(parallelism: Int)</code> 后，官方明确<strong>废弃了随意创建独立 <code>Executors.newFixedThreadPool().asCoroutineDispatcher()</code></strong> 的做法——因为自建线程池需要手动 <code>close()</code> 防止线程泄漏，且无法与全局池共享空闲线程。</p>
+
+  <h3 id="sec-3-3-io-vs-default">核心差异：<code>IO.limitedParallelism</code> vs <code>Default.limitedParallelism</code></h3>
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>DispatcherIsolation.kt — 高危慢 I/O 隔离与无锁单线程状态机</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">package com.example.app.concurrency
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+
+object AppDispatchers {
+    // 1. 慢磁盘/第三方慢 SDK 隔离视图（独立额度，不会被 Dispatchers.IO 的 64 全局上限饿死！）
+    // 注意：Dispatchers.IO.limitedParallelism(N) 底层直接向 UnlimitedIoScheduler 申请视图，
+    // 即使全局 IO 已被其他业务占满 64 个线程，dbWriteDispatcher 依然保底享有 4 个并发额度！
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val dbWriteDispatcher = Dispatchers.IO.limitedParallelism(4, name = "DB-Write")
+
+    // 2. CPU 密集型限流视图（受限于 Default 自身 CPU 核数上限，不能突破核心数）
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val imageDecodeDispatcher = Dispatchers.Default.limitedParallelism(2, name = "Img-Decode")
+
+    // 3. 替代 newSingleThreadContext：利用单并发视图串行保护共享可变状态（Actor 风格）
+    // 保证同一时刻最多 1 条线程执行，且内部使用线程池复用，无需手动 close() 释放线程！
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val cacheSerialDispatcher = Dispatchers.Default.limitedParallelism(1, name = "Cache-Serial")
+}</code></pre>
+  </div>
+
+  <div class="callout tip">
+    <div class="callout-title">💡 性能与线程泄漏双杀：为什么 <code>Dispatchers.IO.limitedParallelism(N)</code> 能防“雪崩级联饥饿”？</div>
+    <p>如果整个 App 的日志落盘、图片缓存、埋点上报和核心订单数据库全部裸用 <code>Dispatchers.IO</code>，一旦某次大文件批量上传或慢 DNS 阻塞了 64 个 IO 线程，核心订单读写会直接卡死。用 <code>Dispatchers.IO.limitedParallelism(8)</code> 为核心链路划出<strong>舱壁隔离（Bulkhead Isolation）</strong>，既无需自建线程池（闲时共享回收），又彻底阻断了不同业务间的线程池饿死传染。</p>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-3-4">
+  <h2>3.4 Android HandlerDispatcher 源码解析与 Unconfined 陷阱</h2>
+
+  <h3 id="sec-3-4-handler"><code>HandlerContext</code> 如何对接 Android Looper 与 VSYNC 异步消息？</h3>
+  <p>在引入 <code>kotlinx-coroutines-android</code> 后，<code>Dispatchers.Main</code> 通过 Java SPI（<code>ServiceLoader</code> 机制，位于 <code>META-INF/services/kotlinx.coroutines.internal.MainDispatcherFactory</code>）加载 <code>AndroidDispatcherFactory</code>，并最终构建 <code>HandlerContext</code>：</p>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>kotlinx.coroutines/android/HandlerDispatcher.kt（核心源码提炼）</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">// 1. 创建异步 Handler（API 28+ 调用 Handler.createAsync，绕过 ViewRootImpl 绘制同步屏障！）
+internal fun Looper.asHandler(async: Boolean): Handler {
+    if (!async) return Handler(this)
+    if (Build.VERSION.SDK_INT &gt;= 28) {
+        return Handler.createAsync(this) // 异步消息不会被 VSYNC 同步屏障阻塞，显著降低 UI 恢复延迟
+    }
+    // 低版本反射调用 Handler(Looper, Callback, async = true)
+    ...
+}
+
+// 2. Main.immediate 的核心秘密：重写 isDispatchNeeded
+override fun isDispatchNeeded(context: CoroutineContext): Boolean {
+    // 非 immediate 模式永远返回 true（必须 post）；
+    // immediate 模式下，若当前已在主线程 Looper，返回 false 直接原地同步执行！
+    return !invokeImmediately || Looper.myLooper() != handler.looper
+}
+
+// 3. delay() 在主线程上的底层实现：直接复用 Handler.postDelayed，并在取消时立刻 removeCallbacks！
+override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation&lt;Unit&gt;) {
+    val block = Runnable {
+        with(continuation) { resumeUndispatched(Unit) }
+    }
+    if (handler.postDelayed(block, timeMillis.coerceAtMost(MAX_DELAY))) {
+        // 协程取消时立刻从主线程 MessageQueue 摘除延时消息，零内存泄漏！
+        continuation.invokeOnCancellation { handler.removeCallbacks(block) }
+    } else {
+        cancelOnRejection(continuation.context, block)
+    }
+}</code></pre>
+  </div>
+
+  <h3 id="sec-3-4-unconfined"><code>Dispatchers.Unconfined</code> 底层机制与三大生产陷阱</h3>
+  <p><code>Dispatchers.Unconfined</code> 的 <code>isDispatchNeeded()</code> 永远返回 <code>false</code>。它在首个挂起点之前同步跑在调用者线程，而<strong>在挂起点恢复之后，直接跑在调用 <code>continuation.resume()</code> 的那个线程上</strong>（例如 <code>delay()</code> 恢复后会跑到内部定时器线程 <code>kotlinx.coroutines.DefaultExecutor</code>！）。</p>
+  <div class="callout danger">
+    <div class="callout-title">🚨 生产环境严禁误用 <code>Dispatchers.Unconfined</code> 的三大原因</div>
+    <ol>
+      <li><strong>线程漂移崩溃</strong>：在主线程启动 <code>launch(Dispatchers.Unconfined)</code>，经过一次 <code>delay(100)</code> 后代码突然运行在 <code>DefaultExecutor</code> 线程，下一行更新 <code>TextView.text</code> 瞬间抛出 <code>CalledFromWrongThreadException</code>！</li>
+      <li><strong>阻塞核心定时器线程</strong>：<code>DefaultExecutor</code> 是全局单线程定时器，若你在 <code>Unconfined</code> 恢复后顺手执行耗时操作，整个进程所有协程的 <code>delay()</code> 与 <code>withTimeout()</code> 都会被连带拖慢甚至卡死。</li>
+      <li><strong>隐蔽的 EventLoop 顺序反转</strong>：为了防止无限制递归爆栈，<code>Unconfined</code> 内部依赖线程局部 <code>EventLoop</code> 队列；嵌套启动多个 <code>Unconfined</code> 协程时，执行顺序呈队列延迟而非直觉嵌套，极难排查。</li>
+    </ol>
+  </div>
+</section>
+
+
+        <nav class="page-pager" aria-label="章节翻页">
+  <a class="pager-card" href="./02-suspend-cps.html"><span class="pager-label">← 上一模块</span><span class="pager-title">模块二：挂起函数底层原理——CPS 变换与状态机反编译</span></a>
+  <a class="pager-card next" href="./04-cancellation-exception.html"><span class="pager-label">下一模块 →</span><span class="pager-title">模块四：协作式取消、双向异常传播与 Supervisor 隔离状态机</span></a>
+</nav>
+
+        <footer class="manual-footer">
+          <p><strong>Kotlin 协程深度技术手册：从结构化并发到 JVM 字节码与 Android 性能调优</strong> · <a href="../index.html" style="color:var(--accent);text-decoration:none;font-weight:700;">返回全书索引首页</a></p>
+          <p>按 <code>⌘K</code> / <code>Ctrl+K</code> 可跨全部 6 个模块实时搜索任意源码类、算法与踩坑点。</p>
+        </footer>
+      </div>
+    </main>
+  </div>
+
+  <div id="search-modal" class="search-modal" role="dialog" aria-modal="true" aria-label="全站搜索">
+    <div class="search-dialog">
+      <div class="search-input-wrap">
+        <span>🔍</span>
+        <input id="search-input" type="text" data-hint="搜索源码类或问题：如 ContinuationImpl、CoroutineScheduler、SupervisorJob、flowOn、Mutex、NonCancellable..." placeholder="搜索源码类或问题：如 ContinuationImpl、CoroutineScheduler、SupervisorJob、flowOn、Mutex、NonCancellable..." autocomplete="off" />
+        <button id="search-close" class="icon-btn" type="button" style="height:28px;padding:0 10px;font-size:0.78rem;">ESC</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <button id="back-to-top" type="button" aria-label="返回顶部" title="返回顶部">↑</button>
+
+  <script src="../assets/search-index.js"></script>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/extra.js"></script>
+</body>
+</html>
