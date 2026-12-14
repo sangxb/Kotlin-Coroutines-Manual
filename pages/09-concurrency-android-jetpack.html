@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-font="md">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="剖析 synchronized 内不能挂起与线程池饥饿根因，深读 Mutex 无锁 CAS 协程锁与 Semaphore 并发限流，落地 viewModelScope/lifecycleScope/Compose/Retrofit/Room 最佳架构与多接口并发聚合容错降级实战。" />
+  <title>第 9 章：协程并发安全（Mutex/Semaphore）与 Android Jetpack 工程落地 · Kotlin Coroutines 深度指南</title>
+  <link rel="stylesheet" href="../assets/styles.css" />
+</head>
+<body data-base=".." data-book-id="kotlin-coroutines-manual" data-chapter-slug="09-concurrency-android-jetpack.html" data-chapter-title="第 9 章：协程并发安全（Mutex/Semaphore）与 Android Jetpack 工程落地">
+  <div id="reading-progress" aria-hidden="true"></div>
+
+  <header class="top-header">
+    <div class="header-left">
+      <button id="menu-btn" class="menu-btn" aria-label="打开书目导航">☰</button>
+      <a class="brand" href="../index.html">
+        <span>Kotlin Coroutines 深度指南</span>
+        <span class="brand-badge">v2.0 电子书版</span>
+      </a>
+      <span class="header-chapter-pill">第 09 / 10 章 · 并发同步与 Jetpack 落地</span>
+    </div>
+    <div class="header-right">
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="全书搜索">
+        <span>🔍 <span class="search-text">全书搜索源码 / 踩坑...</span></span>
+        <span class="search-kbd">⌘K</span>
+      </button>
+      <button id="font-toggle" class="icon-btn" type="button" aria-label="调整字号">字号 A</button>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换主题">🌙 暗黑</button>
+    </div>
+  </header>
+
+  <div id="sidebar-overlay" class="sidebar-overlay"></div>
+
+  <div class="layout" id="top">
+    <aside id="sidebar" class="sidebar" aria-label="全书目录与本章大纲">
+      <div class="book-progress-bar">
+        <span>📚 阅读进度</span>
+        <strong id="book-progress-text" data-total="10">已读 0 / 10 章</strong>
+      </div>
+      <ul class="module-nav-list" style="margin-bottom:10px;padding-bottom:8px;"><li><a class="module-nav-link" href="../index.html"><span class="mod-num">📖</span><span>返回电子书封面与总目录</span></a></li></ul>
+      <details class="sidebar-part" open><summary>第一篇：协程核心模型与结构化并发</summary><ul><li data-track-slug="01-coroutines-builders.html"><a class="module-nav-link " href="./01-coroutines-builders.html"><span class="mod-num">01</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">协程模型与启动模式</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="02-context-structured-concurrency.html"><a class="module-nav-link " href="./02-context-structured-concurrency.html"><span class="mod-num">02</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Context 与结构化并发</span><span class="read-check" title="已阅读">✓</span></a></li></ul></details>
+      <details class="sidebar-part" open><summary>第二篇：编译器状态机与调度取消内核</summary><ul><li data-track-slug="03-suspend-cps-bytecode.html"><a class="module-nav-link " href="./03-suspend-cps-bytecode.html"><span class="mod-num">03</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">CPS 变换与字节码</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="04-cancellable-continuation-timeout.html"><a class="module-nav-link " href="./04-cancellable-continuation-timeout.html"><span class="mod-num">04</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">可取消续体与超时内核</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="05-dispatchers-workstealing.html"><a class="module-nav-link " href="./05-dispatchers-workstealing.html"><span class="mod-num">05</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">调度器与工作窃取内核</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="06-cooperative-cancellation.html"><a class="module-nav-link " href="./06-cooperative-cancellation.html"><span class="mod-num">06</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">协作式取消与 Job 状态机</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="07-exception-supervisor.html"><a class="module-nav-link " href="./07-exception-supervisor.html"><span class="mod-num">07</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">异常传播与 Supervisor</span><span class="read-check" title="已阅读">✓</span></a></li></ul></details>
+      <details class="sidebar-part" open><summary>第三篇：响应式流、并发同步与 Android 排障宝典</summary><ul><li data-track-slug="08-flow-channel-synergy.html"><a class="module-nav-link " href="./08-flow-channel-synergy.html"><span class="mod-num">08</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Flow 冷热流与 Channel</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="09-concurrency-android-jetpack.html"><a class="module-nav-link current" href="./09-concurrency-android-jetpack.html"><span class="mod-num">09</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">并发同步与 Jetpack 落地</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="10-testing-pitfalls-appendix.html"><a class="module-nav-link " href="./10-testing-pitfalls-appendix.html"><span class="mod-num">10</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">测试、排障与 Top 18 坑</span><span class="read-check" title="已阅读">✓</span></a></li></ul></details>
+      <div class="sidebar-section-title" style="margin-top:12px;border-top:1px solid var(--border-color);padding-top:12px;">
+        <span>本章大纲</span>
+        <span>约 17 分钟</span>
+      </div>
+      <ul class="toc-list">
+        <li><a class="toc-link level-h2" href="#sec-9-1">9.1 为什么 synchronized 内不能挂起与线程池饥饿危机</a></li>
+        <li><a class="toc-link level-h2" href="#sec-9-2">9.2 Mutex 无锁 CAS 协程锁与 Semaphore 并发限流内核</a></li>
+        <li><a class="toc-link level-h3" href="#sec-9-2-mutex">生产实战 1：Mutex.withLock 解决并发 401 Token 刷新风暴</a></li>
+        <li><a class="toc-link level-h3" href="#sec-9-2-semaphore">生产实战 2：Semaphore.withPermit 精准限制并发下载/解码数</a></li>
+        <li><a class="toc-link level-h3" href="#sec-9-2-matrix">协程并发同步工具选型速查矩阵</a></li>
+        <li><a class="toc-link level-h2" href="#sec-9-3">9.3 Android Jetpack 协程生态最佳实践</a></li>
+        <li><a class="toc-link level-h2" href="#sec-9-4">9.4 生产级实战：多接口并发聚合与局部容错降级架构</a></li>
+      </ul>
+    </aside>
+
+    <main class="main-content">
+      <div class="content-container">
+        <div class="breadcrumb">
+          <a href="../index.html">📖 全书封面</a>
+          <span>/</span>
+          <span>第 09 章 · 并发同步与 Jetpack 落地</span>
+          <span>·</span>
+          <span class="read-time-pill">预计阅读 17 分钟</span>
+        </div>
+
+        <section class="hero module-hero">
+          <div class="hero-tags">
+            <span class="hero-tag">第三篇 · 第 9 章</span>
+            <span class="hero-tag">Kotlin 2.0</span><span class="hero-tag">kotlinx.coroutines 1.9</span><span class="hero-tag">源码级深度剖析</span>
+          </div>
+          <h1>第 9 章：协程并发安全（Mutex/Semaphore）与 Android Jetpack 工程落地</h1>
+          <p class="hero-desc">剖析 synchronized 内不能挂起与线程池饥饿根因，深读 Mutex 无锁 CAS 协程锁与 Semaphore 并发限流，落地 viewModelScope/lifecycleScope/Compose/Retrofit/Room 最佳架构与多接口并发聚合容错降级实战。</p>
+        </section>
+
+<div class="callout note">
+  <div class="callout-title">❓ 本章核心问题（带着问题读源码）</div>
+  <ol>
+    <li>为什么 Kotlin 编译器禁止在 <code>synchronized</code> 块内调用 <code>suspend</code> 函数？即使块内不挂起，在 <code>Dispatchers.Default</code> 上使用 <code>synchronized</code> 为何会引发灾难性的线程池饥饿？</li>
+    <li><code>Mutex</code> 的底层为何基于无锁 CAS 分段队列 <code>SemaphoreImpl(permits = 1)</code>？为什么 <code>Mutex</code> 是<strong>非重入锁</strong>，以及在 <code>Mutex</code>、<code>Semaphore</code>、<code>limitedParallelism(1)</code> 与 <code>StateFlow.update</code> 之间如何选型？</li>
+    <li><code>viewModelScope</code>、<code>lifecycleScope</code>、Compose <code>LaunchedEffect</code>/<code>rememberCoroutineScope</code> 以及 Retrofit/Room 原生 <code>suspend</code> 的线程安全真相分别是什么？</li>
+    <li>在真实 Android 首页/详情页多接口并发聚合场景中，如何组合 <code>supervisorScope</code> + <code>async</code> + <code>withTimeoutOrNull</code> + 本地缓存兜底，做到“主接口强保障、次接口超时优雅降级”？</li>
+  </ol>
+</div>
+
+<section class="doc-section" id="sec-9-1">
+  <h2>9.1 为什么 synchronized 内不能挂起与线程池饥饿危机</h2>
+  <p>在传统 Java 多线程开发中，开发者习惯随手用 <code>synchronized(lock)</code> 或 <code>ReentrantLock</code> 保护临界区共享状态。但在协程并发体系里，将传统内核态阻塞锁带入挂起世界会引发两类严重事故：</p>
+  <ol>
+    <li><strong>编译期直接受阻（Monitor 线程归属冲突）</strong>：JVM 的 <code>monitorenter</code> / <code>monitorexit</code> 字节码严格绑定<strong>同一条操作系统线程</strong>。而协程在 <code>suspend</code> 挂起前可能运行在 <code>worker-1</code>，挂起恢复后可能被调度到 <code>worker-3</code>——如果在 <code>worker-3</code> 上尝试释放 <code>worker-1</code> 持有的 Monitor 锁，JVM 会直接抛出 <code>IllegalMonitorStateException</code>！因此 Kotlin 编译器直接禁止在 <code>synchronized {}</code> 内联块中调用挂起函数。</li>
+    <li><strong>运行期线程池饥饿（Thread Starvation）</strong>：即便你在 <code>synchronized</code> 块内不写挂起函数，假设有 64 个协程在 <code>Dispatchers.Default</code>（8 核设备仅 8 条 Worker 线程）上竞争同一把重型 <code>synchronized</code> 锁。等锁的协程会<strong>直接把 8 条物理 Worker 线程全部挂死在操作系统内核</strong>，导致整个 App 里所有完全不相关的 JSON 解析、DiffUtil 与动画计算协程瞬间全部卡死！</li>
+  </ol>
+</section>
+
+<section class="doc-section" id="sec-9-2">
+  <h2>9.2 Mutex 无锁 CAS 协程锁与 Semaphore 并发限流内核</h2>
+  <p><code>kotlinx.coroutines.sync</code> 提供了两把专为协程打造的<strong>非阻塞挂起同步原语</strong>：互斥锁 <strong><code>Mutex</code></strong>（排他访问）与信号量 <strong><code>Semaphore</code></strong>（并发度限流）。</p>
+  <p>翻看 <code>kotlinx.coroutines 1.7+</code> 源码会发现一个极其优雅的架构统一：<strong><code>MutexImpl</code> 直接继承自 <code>SemaphoreImpl(permits = 1)</code></strong>！其底层通过无锁 CAS 分段链表（<code>SemaphoreSegment</code>）维护等待协程的 <code>CancellableContinuation</code> 队列：</p>
+  <ul>
+    <li>当锁空闲时，<code>tryLock()</code> 通过一次无锁 CAS 把 <code>_availablePermits</code> 从 <code>1</code> 减为 <code>0</code>，<strong>零挂起、零对象分配</strong>直接进入临界区。</li>
+    <li>当锁被占用时，竞争协程将自身的 <code>CancellableContinuation</code> 通过 CAS 挂入等待队列后<strong>立即挂起并归还物理线程</strong>（并且等待期间完全支持协程取消！）。</li>
+    <li>持锁协程执行完毕调用 <code>unlock()</code> 时，直接 CAS 唤醒队头的下一个等待协程继续执行。</li>
+  </ul>
+
+  <h3 id="sec-9-2-mutex">生产实战 1：<code>Mutex.withLock</code> 解决并发 401 Token 刷新风暴</h3>
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>TokenRefresher.kt — Mutex + Double-Check 实现非阻塞挂起互斥</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">package com.example.app.auth
+
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+class TokenRefresher(private val authApi: AuthApi) {
+    private val mutex = Mutex()
+    @Volatile
+    private var cachedToken: AuthToken? = null
+
+    /**
+     * 当 20 个并发接口同时遭遇 401 刷新 Token 时：
+     * - 第 1 个协程通过 CAS 拿到 Mutex，发起网络刷新（挂起期间不阻塞任何物理线程）；
+     * - 其余 19 个协程在 mutex.withLock 处轻量挂起排队，不占用 Worker 线程；
+     * - 刷新完毕释放锁后，其余协程唤醒命中 double-check 缓存直接拿到新 Token！
+     */
+    suspend fun getValidToken(): AuthToken {
+        cachedToken?.takeIf { !it.isExpired() }?.let { return it }
+
+        return mutex.withLock {
+            // Double-Check：防止排队的协程重复刷接口
+            cachedToken?.takeIf { !it.isExpired() }?.let { return@withLock it }
+            val fresh = authApi.refreshToken()
+            cachedToken = fresh
+            fresh
+        }
+    }
+}</code></pre>
+  </div>
+
+  <div class="callout danger">
+    <div class="callout-title">🚨 血泪警告：<code>Mutex</code> 是<strong>非重入锁（Non-Reentrant）</strong>！</div>
+    <p>与 Java <code>synchronized</code> / <code>ReentrantLock</code> 不同，<strong>同一个协程在持有 <code>mutex</code> 的状态下递归或嵌套再次调用 <code>mutex.withLock</code> 会 100% 永久挂起自死锁！</strong>（虽然可以传入 <code>owner</code> 参数在调试期报错，但底层仍不支持重入）。工程规范：严格拆分“带锁公开方法”与“无锁私有实现 <code>private suspend fun doWorkLocked()</code>”。</p>
+  </div>
+
+  <h3 id="sec-9-2-semaphore">生产实战 2：<code>Semaphore.withPermit</code> 精准限制并发下载/解码数</h3>
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>BatchImageUploader.kt — 使用 Semaphore 将 100 张图片上传精准限流为 3 路并发</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">package com.example.app.media
+
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+class BatchImageUploader(private val uploaderApi: UploaderApi) {
+    // 限制同时最多 3 路大文件上传，避免打爆移动网络带宽与 OOM
+    private val uploadSemaphore = Semaphore(permits = 3)
+
+    suspend fun uploadAll(files: List&lt;LocalImage&gt;): List&lt;String&gt; = coroutineScope {
+        files.map { file -&gt;
+            async {
+                // withPermit 内部用 try-finally 确保即便异常或取消也 100% 归还许可！
+                uploadSemaphore.withPermit {
+                    uploaderApi.uploadMultipart(file)
+                }
+            }
+        }.awaitAll()
+    }
+}</code></pre>
+  </div>
+
+  <h3 id="sec-9-2-matrix">协程并发同步工具选型速查矩阵</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>并发场景</th>
+          <th>首选原语</th>
+          <th>核心优势与注意边界</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>临界区内包含 <code>suspend</code> 调用（如刷新 Token、跨网络事务）</td>
+          <td><code>Mutex.withLock</code></td>
+          <td>挂起不阻塞线程、支持取消；<strong>切忌递归重入</strong></td>
+        </tr>
+        <tr>
+          <td>限制最大并发度 N（如批量上传、连接池配额、大图解码）</td>
+          <td><code>Semaphore(N).withPermit</code></td>
+          <td>精准削峰防 OOM，比硬开 N 线程池更轻量且响应取消</td>
+        </tr>
+        <tr>
+          <td>保护纯内存复合数据结构（如 LRU Cache、状态机 Map）</td>
+          <td><code>Dispatchers.Default.limitedParallelism(1)</code></td>
+          <td>线程封闭（Thread Confinement / Actor 思想），无死锁风险、允许同上下文嵌套</td>
+        </tr>
+        <tr>
+          <td>单个不可变 UI State / 计数器的并发更新</td>
+          <td><code>MutableStateFlow.update {}</code> / <code>Atomic*</code></td>
+          <td>纯无锁 CAS 自旋更新，吞吐量最高</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-9-3">
+  <h2>9.3 Android Jetpack 协程生态最佳实践</h2>
+  <p>在现代 Android 架构（MVI / MVVM + Clean Architecture）中，协程贯穿 UI、ViewModel、UseCase 与 Repository 四层。以下表格总结了 Jetpack 官方组件的作用域配置与线程安全真相：</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Android 组件 / 库</th>
+          <th>底层默认 Context / 调度机制</th>
+          <th>自动取消时机</th>
+          <th>工程落地关键规范</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>viewModelScope</code></td>
+          <td><code>SupervisorJob() + Dispatchers.Main.immediate</code></td>
+          <td><code>ViewModel.onCleared()</code>（屏幕旋转存活！）</td>
+          <td>承载 UI 状态加载、用户意图分发的首选作用域</td>
+        </tr>
+        <tr>
+          <td><code>lifecycleScope</code></td>
+          <td><code>SupervisorJob() + Dispatchers.Main.immediate</code></td>
+          <td><code>Lifecycle.Event.ON_DESTROY</code></td>
+          <td>Fragment 中收集流<strong>必须用 <code>viewLifecycleOwner.lifecycleScope</code></strong></td>
+        </tr>
+        <tr>
+          <td>Compose <code>LaunchedEffect</code> / <code>rememberCoroutineScope</code></td>
+          <td>绑定 Composition 节点生命周期（<code>MonotonicFrameClock</code> + 主线程）</td>
+          <td>Composable 离开组合树（<code>onForgotten</code>）</td>
+          <td>初始化/Key 变化副作用用 <code>LaunchedEffect</code>；按钮 <code>onClick</code> 回调才用 <code>rememberCoroutineScope</code></td>
+        </tr>
+        <tr>
+          <td><strong>Retrofit 2.6+</strong> <code>suspend</code></td>
+          <td>底层 <code>KotlinExtensions.await()</code> = <code>suspendCancellableCoroutine</code> + OkHttp 异步线程池</td>
+          <td>随调用协程取消立即执行 <code>Call.cancel()</code></td>
+          <td><strong>天生 Main-Safe</strong>！无需在调用处冗余包裹 <code>withContext(Dispatchers.IO)</code></td>
+        </tr>
+        <tr>
+          <td><strong>Room 2.1+</strong> <code>suspend</code> / <code>Flow</code></td>
+          <td>自动切至 Room 内部 <code>queryExecutor</code> / <code>transactionExecutor</code></td>
+          <td>查询支持取消，Flow 退后台随 <code>repeatOnLifecycle</code> 停流</td>
+          <td><strong>天生 Main-Safe</strong>！复杂多表写入用 <code>db.withTransaction { ... }</code>（协程安全事务）</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-9-4">
+  <h2>9.4 生产级实战：多接口并发聚合与局部容错降级架构</h2>
+  <p>真实电商/资讯 App 的首页打开通常需要同时拉取 3–4 个后端接口：<strong>核心商品流（强依赖）</strong>、<strong>营销 Banner（弱依赖，超时或失败应优雅降级隐藏）</strong>、<strong>用户红点计数（弱依赖，失败降级为 0）</strong>。下面展示将前 8 章全部内核融会贯通的工业级并发聚合范式：</p>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>HomeAggregatorUseCase.kt — supervisorScope + async + 独立超时 + 缓存降级</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">package com.example.app.domain
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+class HomeAggregatorUseCase(
+    private val feedApi: FeedApi,
+    private val bannerApi: BannerApi,
+    private val badgeApi: BadgeApi,
+    private val localCache: HomeLocalCache,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+) {
+    suspend fun loadHomePage(userId: String): HomePageModel = withContext(ioDispatcher) {
+        // 1. 使用 supervisorScope 建立故障防火墙：任一弱依赖接口失败绝不取消主商品流！
+        supervisorScope {
+            val coreFeedDeferred = async { feedApi.fetchMainFeed(userId) }
+
+            // 弱依赖 A：设置 1.5 秒严格超时预算，超时返回 null 降级为空列表，绝不拖慢首屏！
+            val bannerDeferred = async {
+                withTimeoutOrNull(1_500L) {
+                    suspendRunCatching { bannerApi.fetchBanners() }.getOrNull()
+                }.orEmpty()
+            }
+
+            // 弱依赖 B：设置 800ms 超时预算，失败静默降级为 0
+            val unreadDeferred = async {
+                withTimeoutOrNull(800L) {
+                    suspendRunCatching { badgeApi.fetchUnreadCount(userId) }.getOrNull()
+                } ?: 0
+            }
+
+            // 2. 主商品流失败时尝试读取本地磁盘缓存兜底（注意重抛 CancellationException！）
+            val feed = try {
+                coreFeedDeferred.await().also { localCache.saveFeed(userId, it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                localCache.readLastFeed(userId) ?: throw e
+            }
+
+            HomePageModel(
+                items = feed,
+                banners = bannerDeferred.await(),
+                unreadCount = unreadDeferred.await()
+            )
+        }
+    }
+}</code></pre>
+  </div>
+</section>
+
+<div class="callout tip">
+  <div class="callout-title">✅ 本章核心速记 / 实践检查清单</div>
+  <ul>
+    <li><strong>告别阻塞锁</strong>：协程环境禁用 <code>synchronized</code> 保护慢临界区或挂起代码；挂起互斥用 <code>Mutex.withLock</code>（谨防非重入自死锁），并发限流用 <code>Semaphore(N).withPermit</code>，纯内存态优先 <code>limitedParallelism(1)</code> 或 <code>StateFlow.update</code>。</li>
+    <li><strong>善用 Main-Safe</strong>：Retrofit 2.6+ 与 Room 2.1+ 原生 <code>suspend</code> 函数本身主线程安全，勿盲目套多余的 <code>withContext(Dispatchers.IO)</code>；复杂事务用 Room 协程扩展 <code>withTransaction</code>。</li>
+    <li><strong>Compose 副作用隔离</strong>：绝不在 Composable 函数体直接 <code>scope.launch</code>，声明式异步用 <code>LaunchedEffect</code>，交互事件才用 <code>rememberCoroutineScope()</code>。</li>
+    <li><strong>聚合容错公式</strong>：多路并行容错标准模板 = <code>supervisorScope</code> + 全启动 <code>async</code> + 弱依赖 <code>withTimeoutOrNull</code> + <code>suspendRunCatching</code> 降级。</li>
+  </ul>
+</div>
+
+
+        <nav class="page-pager" aria-label="章节翻页">
+  <a class="pager-card" href="./08-flow-channel-synergy.html"><span class="pager-label">← 上一章</span><span class="pager-title">第 8 章：Flow 冷热流与 Channel 协作选型指南</span></a>
+  <a class="pager-card next" href="./10-testing-pitfalls-appendix.html"><span class="pager-label">下一章 →</span><span class="pager-title">第 10 章：协程测试、泄漏诊断决策树、Top 18 踩坑与 20 类源码索引</span></a>
+</nav>
+
+        <footer class="manual-footer">
+          <p><strong>Kotlin 协程深度技术电子书：从结构化并发、CPS 状态机到 Android 工程排障</strong> · <a href="../index.html" style="color:var(--accent);text-decoration:none;font-weight:700;">返回电子书封面与总目录</a></p>
+          <p>按 <code>⌘K</code> / <code>Ctrl+K</code> 可跨全书 10 章实时检索源码类名、架构图与踩坑点。</p>
+        </footer>
+      </div>
+    </main>
+  </div>
+
+  <div id="search-modal" class="search-modal" role="dialog" aria-modal="true" aria-label="全书搜索">
+    <div class="search-dialog">
+      <div class="search-input-wrap">
+        <span>🔍</span>
+        <input id="search-input" type="text" data-hint="跨全书 10 章实时搜索：ContinuationImpl、CancellableContinuationImpl、CoroutineScheduler、JobSupport、SupervisorJob、flowOn、Mutex、runTest..." placeholder="跨全书 10 章实时搜索：ContinuationImpl、CancellableContinuationImpl、CoroutineScheduler、JobSupport、SupervisorJob、flowOn、Mutex、runTest..." autocomplete="off" />
+        <button id="search-close" class="icon-btn" type="button" style="height:28px;padding:0 10px;font-size:0.78rem;">ESC</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <button id="back-to-top" type="button" aria-label="返回顶部" title="返回顶部">↑</button>
+
+  <script src="../assets/search-index.js"></script>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/extra.js"></script>
+</body>
+</html>

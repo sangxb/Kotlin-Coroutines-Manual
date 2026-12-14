@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-font="md">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="对比 suspendCoroutine 与 suspendCancellableCoroutine 的取消鸿沟，落地 invokeOnCancellation 资源清理与防重复 resume 三重防护，解剖 CancellableContinuationImpl 无锁 CAS _state/_decision 状态机与 withTimeout 超时陷阱。" />
+  <title>第 4 章：回调桥接、CancellableContinuationImpl 原子状态机与超时控制 · Kotlin Coroutines 深度指南</title>
+  <link rel="stylesheet" href="../assets/styles.css" />
+</head>
+<body data-base=".." data-book-id="kotlin-coroutines-manual" data-chapter-slug="04-cancellable-continuation-timeout.html" data-chapter-title="第 4 章：回调桥接、CancellableContinuationImpl 原子状态机与超时控制">
+  <div id="reading-progress" aria-hidden="true"></div>
+
+  <header class="top-header">
+    <div class="header-left">
+      <button id="menu-btn" class="menu-btn" aria-label="打开书目导航">☰</button>
+      <a class="brand" href="../index.html">
+        <span>Kotlin Coroutines 深度指南</span>
+        <span class="brand-badge">v2.0 电子书版</span>
+      </a>
+      <span class="header-chapter-pill">第 04 / 10 章 · 可取消续体与超时内核</span>
+    </div>
+    <div class="header-right">
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="全书搜索">
+        <span>🔍 <span class="search-text">全书搜索源码 / 踩坑...</span></span>
+        <span class="search-kbd">⌘K</span>
+      </button>
+      <button id="font-toggle" class="icon-btn" type="button" aria-label="调整字号">字号 A</button>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换主题">🌙 暗黑</button>
+    </div>
+  </header>
+
+  <div id="sidebar-overlay" class="sidebar-overlay"></div>
+
+  <div class="layout" id="top">
+    <aside id="sidebar" class="sidebar" aria-label="全书目录与本章大纲">
+      <div class="book-progress-bar">
+        <span>📚 阅读进度</span>
+        <strong id="book-progress-text" data-total="10">已读 0 / 10 章</strong>
+      </div>
+      <ul class="module-nav-list" style="margin-bottom:10px;padding-bottom:8px;"><li><a class="module-nav-link" href="../index.html"><span class="mod-num">📖</span><span>返回电子书封面与总目录</span></a></li></ul>
+      <details class="sidebar-part" open><summary>第一篇：协程核心模型与结构化并发</summary><ul><li data-track-slug="01-coroutines-builders.html"><a class="module-nav-link " href="./01-coroutines-builders.html"><span class="mod-num">01</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">协程模型与启动模式</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="02-context-structured-concurrency.html"><a class="module-nav-link " href="./02-context-structured-concurrency.html"><span class="mod-num">02</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Context 与结构化并发</span><span class="read-check" title="已阅读">✓</span></a></li></ul></details>
+      <details class="sidebar-part" open><summary>第二篇：编译器状态机与调度取消内核</summary><ul><li data-track-slug="03-suspend-cps-bytecode.html"><a class="module-nav-link " href="./03-suspend-cps-bytecode.html"><span class="mod-num">03</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">CPS 变换与字节码</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="04-cancellable-continuation-timeout.html"><a class="module-nav-link current" href="./04-cancellable-continuation-timeout.html"><span class="mod-num">04</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">可取消续体与超时内核</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="05-dispatchers-workstealing.html"><a class="module-nav-link " href="./05-dispatchers-workstealing.html"><span class="mod-num">05</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">调度器与工作窃取内核</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="06-cooperative-cancellation.html"><a class="module-nav-link " href="./06-cooperative-cancellation.html"><span class="mod-num">06</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">协作式取消与 Job 状态机</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="07-exception-supervisor.html"><a class="module-nav-link " href="./07-exception-supervisor.html"><span class="mod-num">07</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">异常传播与 Supervisor</span><span class="read-check" title="已阅读">✓</span></a></li></ul></details>
+      <details class="sidebar-part" open><summary>第三篇：响应式流、并发同步与 Android 排障宝典</summary><ul><li data-track-slug="08-flow-channel-synergy.html"><a class="module-nav-link " href="./08-flow-channel-synergy.html"><span class="mod-num">08</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Flow 冷热流与 Channel</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="09-concurrency-android-jetpack.html"><a class="module-nav-link " href="./09-concurrency-android-jetpack.html"><span class="mod-num">09</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">并发同步与 Jetpack 落地</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="10-testing-pitfalls-appendix.html"><a class="module-nav-link " href="./10-testing-pitfalls-appendix.html"><span class="mod-num">10</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">测试、排障与 Top 18 坑</span><span class="read-check" title="已阅读">✓</span></a></li></ul></details>
+      <div class="sidebar-section-title" style="margin-top:12px;border-top:1px solid var(--border-color);padding-top:12px;">
+        <span>本章大纲</span>
+        <span>约 19 分钟</span>
+      </div>
+      <ul class="toc-list">
+        <li><a class="toc-link level-h2" href="#sec-4-1">4.1 回调桥接分水岭：suspendCoroutine vs suspendCancellableCoroutine</a></li>
+        <li><a class="toc-link level-h3" href="#sec-4-1-compare">核心能力与风险矩阵对比</a></li>
+        <li><a class="toc-link level-h2" href="#sec-4-2">4.2 工业级回调桥接：invokeOnCancellation 与防重复 resume 三重防护</a></li>
+        <li><a class="toc-link level-h3" href="#sec-4-2-okhttp">生产级标杆实现：OkHttp 异步请求桥接与 CAS 防重入</a></li>
+        <li><a class="toc-link level-h2" href="#sec-4-3">4.3 CancellableContinuationImpl 双原子 CAS 状态机内核深潜</a></li>
+        <li><a class="toc-link level-h3" href="#sec-4-3-source">核心字段与 CAS 仲裁逻辑源码精读</a></li>
+        <li><a class="toc-link level-h2" href="#sec-4-4">4.4 超时控制内核与陷阱：withTimeout vs withTimeoutOrNull</a></li>
+        <li><a class="toc-link level-h3" href="#sec-4-4-trap">两大线上高发陷阱与标准防御范式</a></li>
+      </ul>
+    </aside>
+
+    <main class="main-content">
+      <div class="content-container">
+        <div class="breadcrumb">
+          <a href="../index.html">📖 全书封面</a>
+          <span>/</span>
+          <span>第 04 章 · 可取消续体与超时内核</span>
+          <span>·</span>
+          <span class="read-time-pill">预计阅读 19 分钟</span>
+        </div>
+
+        <section class="hero module-hero">
+          <div class="hero-tags">
+            <span class="hero-tag">第二篇 · 第 4 章</span>
+            <span class="hero-tag">Kotlin 2.0</span><span class="hero-tag">kotlinx.coroutines 1.9</span><span class="hero-tag">源码级深度剖析</span>
+          </div>
+          <h1>第 4 章：回调桥接、CancellableContinuationImpl 原子状态机与超时控制</h1>
+          <p class="hero-desc">对比 suspendCoroutine 与 suspendCancellableCoroutine 的取消鸿沟，落地 invokeOnCancellation 资源清理与防重复 resume 三重防护，解剖 CancellableContinuationImpl 无锁 CAS _state/_decision 状态机与 withTimeout 超时陷阱。</p>
+        </section>
+
+<div class="callout note">
+  <div class="callout-title">❓ 本章核心问题（带着问题读源码）</div>
+  <ol>
+    <li>将回调型 SDK 桥接为 <code>suspend</code> 函数时，为什么生产代码必须使用 <code>suspendCancellableCoroutine</code>，而裸 <code>suspendCoroutine</code> 会变成“取消黑洞”？</li>
+    <li>如果外部回调线程的 <code>onResponse</code> 与页面退出的 <code>job.cancel()</code> 在同一微秒并发发生，如何保证已打开的 <code>Response</code>/Socket 零泄漏且绝不触发 <code>Already resumed</code> 崩溃？</li>
+    <li><code>CancellableContinuationImpl</code> 内部为何要拆分为 <code>_decision</code> 与 <code>_state</code> 两个无锁原子状态机？在 <code>suspendCancellableCoroutine</code> 代码块内同步 <code>resume</code> 时，协程真的挂起了吗？</li>
+    <li><code>withTimeout</code> 抛出的 <code>TimeoutCancellationException</code> 为什么会导致外层协程意外静默中止？何时必须使用 <code>withTimeoutOrNull</code> 并防范超时边界的资源句柄泄漏？</li>
+  </ol>
+</div>
+
+<section class="doc-section" id="sec-4-1">
+  <h2>4.1 回调桥接分水岭：suspendCoroutine vs suspendCancellableCoroutine</h2>
+  <p>在 Android 与 JVM 工程中，大量历史或底层 SDK（如 OkHttp <code>Call.enqueue</code>、高德/FusedLocation 定位、第三方登录支付、蓝牙 GATT、自定义 C++ JNI 回调）仍然基于异步监听接口。将它们封装为协程挂起函数时，标准库与扩展库提供了两个名字酷似的入口：<code>kotlin.coroutines.suspendCoroutine</code> 与 <code>kotlinx.coroutines.suspendCancellableCoroutine</code>。</p>
+
+  <h3 id="sec-4-1-compare">核心能力与风险矩阵对比</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>对比维度</th>
+          <th><code>suspendCoroutine</code>（Kotlin 标准库）</th>
+          <th><code>suspendCancellableCoroutine</code>（<code>kotlinx.coroutines</code>）</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>底层实现类</strong></td>
+          <td><code>SafeContinuation</code>（仅保证单次恢复语义）</td>
+          <td><code>CancellableContinuationImpl</code>（完整绑定父 <code>Job</code> 取消链）</td>
+        </tr>
+        <tr>
+          <td><strong>响应协程取消</strong></td>
+          <td><strong>完全不响应！</strong>父 <code>Job.cancel()</code> 后依然死等底层回调触发</td>
+          <td><strong>毫秒级响应</strong>：立即从挂起点抛出 <code>CancellationException</code> 唤醒上层</td>
+        </tr>
+        <tr>
+          <td><strong>底层资源清理</strong></td>
+          <td>无取消回调机制，页面销毁后底层 Socket/定位器持续悬挂泄漏</td>
+          <td>提供 <code>cont.invokeOnCancellation { ... }</code> 联动取消底层 <code>Call</code> / 注销监听</td>
+        </tr>
+        <tr>
+          <td><strong>竞态取消释放资源</strong></td>
+          <td>不支持</td>
+          <td>提供 <code>cont.resume(value) { cause -&gt; close(value) }</code> 兜底关闭竞态产出的资源</td>
+        </tr>
+        <tr>
+          <td><strong>生产选型结论</strong></td>
+          <td><strong>禁止用于业务 I/O 与 Android 回调桥接</strong></td>
+          <td><strong>单次异步回调桥接的唯一生产标准</strong>（多值回调流则用第 8 章 <code>callbackFlow</code>）</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-4-2">
+  <h2>4.2 工业级回调桥接：invokeOnCancellation 与防重复 resume 三重防护</h2>
+  <p>把一个异步回调 SDK 真正写到“零连接泄漏、零崩溃、支持取消联动”的工业级标准，必须同时做好以下<strong>三重防护</strong>：</p>
+  <ol>
+    <li><strong>取消联动清理（<code>invokeOnCancellation</code>）</strong>：注册取消处理器，一旦协程被取消，立即取消底层网络请求或反注册监听器。注意该回调可能在任意线程被触发，内部必须是<strong>线程安全、无阻塞且幂等</strong>的。</li>
+    <li><strong>竞态取消资源释放（带 <code>onCancellation</code> 的 <code>resume</code> 重载）</strong>：设想网络线程刚拿到 <code>Response</code>（内含未关闭的 TCP 流）准备调用 <code>cont.resume(response)</code>，而主线程恰好在同一纳秒调用了 <code>job.cancel()</code>。如果用普通 <code>cont.resume(response)</code>，取消信号胜出导致 <code>response</code> 永远交不到调用者手里，连接池瞬间泄漏！使用带 <code>onCancellation</code> 参数的 <code>resume(response) { response.close() }</code> 后，框架会在竞态取消时自动回调关闭资源。</li>
+    <li><strong>防重复 <code>resume</code> 幂等门卫</strong>：<code>CancellableContinuation</code> 严格遵循<strong>一次性契约（One-Shot）</strong>——对同一个 <code>cont</code> 调用两次 <code>resume</code> 或 <code>resumeWithException</code> 会直接抛出 <code>IllegalStateException: Already resumed</code> 导致进程崩溃！面对不规范的第三方 SDK（例如超时和失败并发回调），必须通过 <code>AtomicBoolean</code> 做 CAS 幂等拦截。</li>
+  </ol>
+
+  <h3 id="sec-4-2-okhttp">生产级标杆实现：OkHttp 异步请求桥接与 CAS 防重入</h3>
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>OkHttpSuspendExt.kt — 三重防护标准桥接（Retrofit 2.6+ KotlinExtensions 同款思路）</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">package com.example.app.network
+
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resumeWithException
+
+suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont -&gt;
+    // 防护 3：CAS 幂等门卫，彻底阻断不规范 SDK 多次回调触发 Already resumed 崩溃
+    val resumed = AtomicBoolean(false)
+
+    // 防护 1：注册取消回调——协程一旦取消，立刻中断底层 OkHttp Call 释放连接池
+    cont.invokeOnCancellation {
+        runCatching { cancel() }
+    }
+
+    enqueue(object : Callback {
+        override fun onResponse(call: Call, response: Response) {
+            if (!resumed.compareAndSet(false, true)) {
+                response.close()
+                return
+            }
+            // 防护 2：带 onCancellation 回调的 resume！
+            // 若在恢复派发与协程 cancel() 竞态瞬间恰好取消，框架自动调用 response.close()
+            if (cont.isActive) {
+                cont.resume(response) { _ -&gt;
+                    response.close()
+                }
+            } else {
+                response.close()
+            }
+        }
+
+        override fun onFailure(call: Call, e: IOException) {
+            // 若已因协程取消主动触发了 call.cancel()，直接静默退出
+            if (cont.isCancelled) return
+            if (resumed.compareAndSet(false, true) &amp;&amp; cont.isActive) {
+                cont.resumeWithException(e)
+            }
+        }
+    })
+}</code></pre>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-4-3">
+  <h2>4.3 CancellableContinuationImpl 双原子 CAS 状态机内核深潜</h2>
+  <p>为什么 <code>suspendCancellableCoroutine</code> 既能保证极高的无锁并发性能，又能在“调用线程刚执行完 <code>block(cont)</code> 准备返回 <code>COROUTINE_SUSPENDED</code>”与“另一个回调线程已经极速调用 <code>cont.resume(value)</code>”并发竞争时绝对不丢信号？答案藏在 <code>CancellableContinuationImpl</code> 精妙的<strong>双原子字段（<code>_decision</code> + <code>_state</code>）无锁 CAS 状态机</strong>中。</p>
+
+  <h3 id="sec-4-3-source">核心字段与 CAS 仲裁逻辑源码精读</h3>
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>kotlinx.coroutines/CancellableContinuationImpl.kt（核心 CAS 状态机提炼）</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">internal open class CancellableContinuationImpl&lt;in T&gt;(
+    override val delegate: Continuation&lt;T&gt;,
+    resumeMode: Int
+) : DispatchedTask&lt;T&gt;(resumeMode), CancellableContinuation&lt;T&gt; {
+
+    // 状态机 1：仲裁“是否真的需要挂起”（3 态：UNDECIDED=0 → SUSPENDED=1 或 RESUMED=2）
+    private val _decisionAndIndex = atomic(UNDECIDED)
+
+    // 状态机 2：记录业务结果 / 取消处理器 / 取消异常
+    // 演化路径：Active → CancelHandler(注册了 invokeOnCancellation) → Completed / CancelledContinuation
+    private val _state = atomic&lt;Any?&gt;(Active)
+
+    // 由 suspendCancellableCoroutine 末尾调用，决定本次调用是“直接返回值”还是“返回 COROUTINE_SUSPENDED”
+    @PublishedApi
+    internal fun getResult(): Any? {
+        if (trySuspend()) {
+            // CAS(UNDECIDED → SUSPENDED) 成功！说明回调线程尚未 resume，
+            // 先确保已挂载父 Job 取消监听（initCancellability），然后返回挂起哨兵释放线程
+            if (parentHandle == null) installParentHandle()
+            return COROUTINE_SUSPENDED
+        }
+        // CAS 失败说明回调线程已经抢先将 _decision 改为了 RESUMED！
+        // 直接从 _state 同步取出结果返回，根本不挂起、零线程切换！
+        val state = this.state
+        if (state is CompletedExceptionally) throw recoverStackTrace(state.cause, this)
+        return getSuccessfulResult(state)
+    }
+
+    private fun trySuspend(): Boolean {
+        _decisionAndIndex.loop { cur -&gt;
+            when (cur.decision) {
+                UNDECIDED -&gt; if (_decisionAndIndex.compareAndSet(cur, SUSPENDED)) return true
+                RESUMED -&gt; return false // 已经同步/并发恢复完毕，无需挂起
+                else -&gt; error("Already suspended")
+            }
+        }
+    }
+
+    // 回调线程调用 resumeImpl() 时先用 CAS 改写 _state，再调 tryResume() 仲裁：
+    // - 若 CAS(UNDECIDED → RESUMED) 成功：说明 getResult() 还没挂起，直接把值留在 _state 等调用线程自己拿走！
+    // - 若发现已经是 SUSPENDED：说明调用线程已经退出栈帧，立即调用 dispatchResume() 经 Dispatcher 唤醒！
+    private fun tryResume(): Boolean {
+        _decisionAndIndex.loop { cur -&gt;
+            when (cur.decision) {
+                UNDECIDED -&gt; if (_decisionAndIndex.compareAndSet(cur, RESUMED)) return true
+                SUSPENDED -&gt; return false // 已挂起，必须通过 Dispatcher 异步派发恢复！
+                else -&gt; error("Already resumed")
+            }
+        }
+    }
+}</code></pre>
+  </div>
+
+  <div class="diagram-card">
+    <svg viewBox="0 0 920 390" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="CancellableContinuationImpl 双原子 CAS 状态机流转图">
+      <defs>
+        <marker id="arr-sky-4c" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+        </marker>
+        <marker id="arr-grn-4c" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
+        </marker>
+        <marker id="arr-amb-4c" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24" />
+        </marker>
+        <marker id="arr-red-4c" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171" />
+        </marker>
+      </defs>
+
+      <rect x="0" y="0" width="920" height="390" rx="14" fill="#0f172a" />
+      <text x="26" y="32" fill="#f8fafc" font-size="14" font-weight="700" font-family="sans-serif">CancellableContinuationImpl 无锁双原子状态机（_decision 挂起仲裁 + _state 生命周期）</text>
+
+      <!-- Top Panel: _decision CAS Arbitration -->
+      <rect x="24" y="50" width="872" height="148" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5" />
+      <text x="42" y="74" fill="#38bdf8" font-size="12.5" font-weight="700" font-family="sans-serif">A. _decision 原子仲裁器：解决“调用线程准备挂起”与“回调线程抢先 resume”的并发竞态</text>
+
+      <rect x="44" y="96" width="166" height="72" rx="8" fill="#172554" stroke="#38bdf8" stroke-width="1.6" />
+      <text x="127" y="122" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700" font-family="monospace">UNDECIDED (0)</text>
+      <text x="127" y="143" text-anchor="middle" fill="#bae6fd" font-size="10.5" font-family="sans-serif">刚进入 block(cont)</text>
+      <text x="127" y="159" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="sans-serif">初始未决态</text>
+
+      <!-- Upper branch: trySuspend wins -->
+      <path d="M 210 116 L 340 116" fill="none" stroke="#fbbf24" stroke-width="2" marker-end="url(#arr-amb-4c)" />
+      <text x="275" y="108" text-anchor="middle" fill="#fbbf24" font-size="10" font-family="monospace">trySuspend() CAS胜</text>
+
+      <rect x="344" y="88" width="212" height="44" rx="8" fill="#451a03" stroke="#fbbf24" stroke-width="1.5" />
+      <text x="450" y="107" text-anchor="middle" fill="#fde68a" font-size="11.5" font-weight="700" font-family="monospace">SUSPENDED (1)</text>
+      <text x="450" y="123" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="sans-serif">返回 COROUTINE_SUSPENDED 释放线程</text>
+
+      <path d="M 556 110 L 664 110" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arr-grn-4c)" />
+      <text x="610" y="102" text-anchor="middle" fill="#6ee7b7" font-size="10" font-family="sans-serif">稍后回调到达</text>
+
+      <rect x="668" y="88" width="210" height="44" rx="8" fill="#064e3b" stroke="#34d399" stroke-width="1.5" />
+      <text x="773" y="107" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700" font-family="monospace">dispatchResume()</text>
+      <text x="773" y="123" text-anchor="middle" fill="#a7f3d0" font-size="10" font-family="sans-serif">经 Dispatcher 异步派发唤醒续体</text>
+
+      <!-- Lower branch: tryResume wins -->
+      <path d="M 210 154 L 340 154" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arr-grn-4c)" />
+      <text x="275" y="146" text-anchor="middle" fill="#6ee7b7" font-size="10" font-family="monospace">tryResume() CAS胜</text>
+
+      <rect x="344" y="138" width="534" height="44" rx="8" fill="#0f172a" stroke="#34d399" stroke-width="1.5" />
+      <text x="611" y="157" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700" font-family="monospace">RESUMED (2) — 极速同步快路径（Fast Path）</text>
+      <text x="611" y="173" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="sans-serif">getResult() 发现已 RESUMED → 直接读取 _state 同步返回结果，零挂起、零线程切换！</text>
+
+      <!-- Bottom Panel: _state Lifecycle -->
+      <rect x="24" y="216" width="872" height="156" rx="10" fill="#162033" stroke="#a78bfa" stroke-width="1.5" />
+      <text x="42" y="240" fill="#c4b5fd" font-size="12.5" font-weight="700" font-family="sans-serif">B. _state 原子值演进：管理取消回调、业务值与竞态取消补偿（onCancellation）</text>
+
+      <rect x="44" y="262" width="144" height="74" rx="8" fill="#1e293b" stroke="#38bdf8" stroke-width="1.4" />
+      <text x="116" y="288" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700" font-family="monospace">Active</text>
+      <text x="116" y="308" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="sans-serif">NotCompleted</text>
+      <text x="116" y="324" text-anchor="middle" fill="#bae6fd" font-size="10" font-family="sans-serif">无取消监听初始态</text>
+
+      <line x1="188" y1="299" x2="254" y2="299" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arr-sky-4c)" />
+      <text x="221" y="289" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-family="monospace">invokeOnCancel</text>
+
+      <rect x="258" y="262" width="186" height="74" rx="8" fill="#1e1b4b" stroke="#a78bfa" stroke-width="1.5" />
+      <text x="351" y="286" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700" font-family="monospace">CancelHandler</text>
+      <text x="351" y="305" text-anchor="middle" fill="#ddd6fe" font-size="10" font-family="sans-serif">NotCompleted 标记接口</text>
+      <text x="351" y="323" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="sans-serif">持有用户清理回调（至多1个）</text>
+
+      <!-- Branch to Completed / CompletedContinuation -->
+      <path d="M 444 282 L 548 282" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arr-grn-4c)" />
+      <text x="496" y="274" text-anchor="middle" fill="#6ee7b7" font-size="9.5" font-family="monospace">resume(val)</text>
+
+      <rect x="552" y="256" width="324" height="44" rx="8" fill="#064e3b" stroke="#34d399" stroke-width="1.5" />
+      <text x="714" y="275" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700" font-family="monospace">Value / CompletedContinuation(val, onCancel)</text>
+      <text x="714" y="291" text-anchor="middle" fill="#a7f3d0" font-size="10" font-family="sans-serif">正常完成；若恢复前被取消则触发 onCancellation 关闭资源</text>
+
+      <!-- Branch to CancelledContinuation -->
+      <path d="M 444 318 L 548 318" fill="none" stroke="#f87171" stroke-width="2" marker-end="url(#arr-red-4c)" />
+      <text x="496" y="310" text-anchor="middle" fill="#fca5a5" font-size="9.5" font-family="monospace">cancel(cause)</text>
+
+      <rect x="552" y="310" width="324" height="44" rx="8" fill="#7f1d1d" stroke="#f87171" stroke-width="1.5" />
+      <text x="714" y="329" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700" font-family="monospace">CancelledContinuation(cause, handled)</text>
+      <text x="714" y="345" text-anchor="middle" fill="#fecaca" font-size="10" font-family="sans-serif">同步执行 CancelHandler 清理底层 SDK，并向调用者抛取消异常</text>
+    </svg>
+    <div class="diagram-caption">图 4-1：CancellableContinuationImpl 无锁双原子状态机（_decision 同步/异步挂起仲裁与 _state 取消清理演化）</div>
+  </div>
+
+  <div class="callout source">
+    <div class="callout-title">🔍 源码深挖：为什么 <code>invokeOnCancellation</code> 在同一个 <code>CancellableContinuation</code> 上只能调用一次？</div>
+    <p>观察图 4-1 中的 <code>_state</code> 字段：为了将内存开销压榨到极致（不额外分配链表或 <code>ArrayList</code>），<code>CancellableContinuationImpl</code> 直接把单个 <code>CancelHandler</code> 实例存放在 <code>_state</code> 字段里。如果你对同一个 <code>cont</code> 连续调用两次 <code>cont.invokeOnCancellation { ... }</code>，第二次 CAS 发现 <code>_state</code> 已经是 <code>CancelHandler</code>，会立刻抛出 <code>IllegalStateException: It's prohibited to register multiple handlers</code>！因此单次桥接只需注册一个聚合清理块。</p>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-4-4">
+  <h2>4.4 超时控制内核与陷阱：withTimeout vs withTimeoutOrNull</h2>
+  <p>在网络请求、锁等待或硬件交互中，我们经常需要给挂起代码块设置硬性超时上限。<code>kotlinx.coroutines</code> 提供了 <code>withTimeout(timeMillis)</code> 与 <code>withTimeoutOrNull(timeMillis)</code>，它们底层都基于继承自 <code>ScopeCoroutine</code> 的 <strong><code>TimeoutCoroutine</code></strong>，通过当前调度器的 <code>Delay.invokeOnTimeout()</code> 注册定时器，在到期时调用 <code>cancelCoroutine(TimeoutCancellationException(...))</code> 触发协作式取消。</p>
+
+  <h3 id="sec-4-4-trap">两大线上高发陷阱与标准防御范式</h3>
+  <div class="callout danger">
+    <div class="callout-title">🚨 陷阱 1：<code>TimeoutCancellationException</code> 是 <code>CancellationException</code> 的子类！</div>
+    <p>这带来一个极其反直觉的后果：如果你在一个外层协程里写了 <code>withTimeout(2000) { fetchOptionalAd() }</code> 而没有 <code>try-catch</code>，超时抛出的 <code>TimeoutCancellationException</code> 会被协程框架当作<strong>正常取消异常</strong>，它<strong>不会触发 <code>CoroutineExceptionHandler</code>，也不会报 Crash，而是把当前正在运行的整个外层协程静默掐死</strong>——后续关键业务代码直接凭空消失，线上排查极度痛苦！</p>
+    <p><strong>铁律</strong>：95% 的业务场景请无脑首选 <strong><code>withTimeoutOrNull(timeMillis)</code></strong>（超时只取消内部块并返回 <code>null</code>，绝不波及外层协程）；若必须区分超时原因而用 <code>withTimeout</code>，务必紧贴着显式 <code>catch (e: TimeoutCancellationException)</code>。</p>
+  </div>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>TimeoutResourceSafe.kt — 陷阱 2：防范超时瞬间打开资源的 FD 泄漏</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">package com.example.app.io
+
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.Closeable
+
+// ❌ 危险写法：若 openResource() 刚好在超时边界返回，但在离开 withTimeoutOrNull 前被取消，
+//    外层拿到的结果为 null，导致已打开的 resource 句柄永远无人 close()！
+suspend fun acquireUnsafe(): MyResource? = withTimeoutOrNull(1_000L) {
+    openResource()
+}
+
+// ✅ 安全写法：把资源变量提升到 withTimeoutOrNull 外部，在 finally 中兜底关闭！
+suspend fun useResourceWithTimeout(block: suspend (MyResource) -&gt; Unit): Boolean {
+    var resource: MyResource? = null
+    return try {
+        val acquired = withTimeoutOrNull(1_000L) {
+            resource = openResource()
+            resource?.let { block(it) }
+            true
+        }
+        acquired == true
+    } finally {
+        // 无论正常完成、业务异常还是超时取消，都能 100% 释放文件描述符/Socket！
+        resource?.close()
+    }
+}</code></pre>
+  </div>
+</section>
+
+<div class="callout tip">
+  <div class="callout-title">✅ 本章核心速记 / 实践检查清单</div>
+  <ul>
+    <li><strong>桥接铁律</strong>：单次回调一律使用 <code>suspendCancellableCoroutine</code>，杜绝裸 <code>suspendCoroutine</code>；始终在内部注册 <code>invokeOnCancellation</code> 联动释放底层请求或监听。</li>
+    <li><strong>竞态防泄漏</strong>：当回调产出需要手动 <code>close()</code> 的资源（如 <code>Response</code>、<code>Cursor</code>、<code>ParcelFileDescriptor</code>）时，务必使用带 <code>onCancellation</code> 的 <code>cont.resume(res) { res.close() }</code>。</li>
+    <li><strong>幂等防崩溃</strong>：第三方回调 SDK 无法保证只回调一次时，用 <code>AtomicBoolean.compareAndSet(false, true)</code> 拦截重复 <code>resume</code>，杜绝 <code>IllegalStateException: Already resumed</code>。</li>
+    <li><strong>超时规范</strong>：优先用 <code>withTimeoutOrNull</code> 替代 <code>withTimeout</code>；超时块内如果会创建 <code>Closeable</code> 资源，把引用声明在外层并用 <code>try-finally</code> 兜底关闭。</li>
+  </ul>
+</div>
+
+
+        <nav class="page-pager" aria-label="章节翻页">
+  <a class="pager-card" href="./03-suspend-cps-bytecode.html"><span class="pager-label">← 上一章</span><span class="pager-title">第 3 章：suspend 挂起函数底层：CPS 变换与状态机字节码深潜</span></a>
+  <a class="pager-card next" href="./05-dispatchers-workstealing.html"><span class="pager-label">下一章 →</span><span class="pager-title">第 5 章：Dispatchers 调度器与 CoroutineScheduler Work-Stealing 内核</span></a>
+</nav>
+
+        <footer class="manual-footer">
+          <p><strong>Kotlin 协程深度技术电子书：从结构化并发、CPS 状态机到 Android 工程排障</strong> · <a href="../index.html" style="color:var(--accent);text-decoration:none;font-weight:700;">返回电子书封面与总目录</a></p>
+          <p>按 <code>⌘K</code> / <code>Ctrl+K</code> 可跨全书 10 章实时检索源码类名、架构图与踩坑点。</p>
+        </footer>
+      </div>
+    </main>
+  </div>
+
+  <div id="search-modal" class="search-modal" role="dialog" aria-modal="true" aria-label="全书搜索">
+    <div class="search-dialog">
+      <div class="search-input-wrap">
+        <span>🔍</span>
+        <input id="search-input" type="text" data-hint="跨全书 10 章实时搜索：ContinuationImpl、CancellableContinuationImpl、CoroutineScheduler、JobSupport、SupervisorJob、flowOn、Mutex、runTest..." placeholder="跨全书 10 章实时搜索：ContinuationImpl、CancellableContinuationImpl、CoroutineScheduler、JobSupport、SupervisorJob、flowOn、Mutex、runTest..." autocomplete="off" />
+        <button id="search-close" class="icon-btn" type="button" style="height:28px;padding:0 10px;font-size:0.78rem;">ESC</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <button id="back-to-top" type="button" aria-label="返回顶部" title="返回顶部">↑</button>
+
+  <script src="../assets/search-index.js"></script>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/extra.js"></script>
+</body>
+</html>

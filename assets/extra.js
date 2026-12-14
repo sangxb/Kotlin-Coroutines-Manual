@@ -1,13 +1,13 @@
 /* ==========================================================================
-   Kotlin Coroutines Technical Handbook — Interactive Simulators
-   1. Module 04: Exception & Cancellation Propagation Simulator
-   2. Module 05: Flow Backpressure & Hot/Cold Strategy Decider
+   Kotlin Coroutines Technical E-Book — Interactive Simulators
+   1. Chapter 07: Exception & Cancellation Propagation Simulator
+   2. Chapter 08: Flow Backpressure & Hot/Cold Strategy Decider
    ========================================================================== */
 (function () {
   "use strict";
 
   // ------------------------------------------------------------------------
-  // 1. Module 04: Exception & Cancellation Propagation Simulator
+  // 1. Chapter 07: Exception & Cancellation Propagation Simulator
   // ------------------------------------------------------------------------
   function initExceptionSimulator() {
     const box = document.getElementById("sim-exception-box");
@@ -66,9 +66,8 @@
         return;
       }
 
-      // Case 2: Normal RuntimeException / IOException
+      // Case 2: Normal RuntimeException / IOException under Supervisor
       if (isSupervisor) {
-        // SupervisorJob / supervisorScope
         if (builder === "async_unawaited") {
           setMetric(parentVal, parentSub, "存活 (Active)", "Supervisor 截断向上传播", "#10b981");
           setMetric(siblingVal, siblingSub, "存活 (Active)", "兄弟协程完全隔离", "#10b981");
@@ -84,7 +83,6 @@
           explainText.textContent =
             "这是并行容错聚合的标准最佳实践：在 supervisorScope 中并发启动多个 async，再分别对每个 d.await() 做 try-catch，既能精准捕获单路失败，又绝不连累其他兄弟请求。";
         } else {
-          // launch directly under Supervisor
           const cehWorks = ceh === "root";
           setMetric(parentVal, parentSub, "存活 (Active)", "childCancelled() = false 隔离", "#10b981");
           setMetric(siblingVal, siblingSub, "存活 (Active)", "兄弟协程毫发无损", "#10b981");
@@ -114,7 +112,6 @@
         return;
       }
 
-      // Standard Job() or Wrong launch(SupervisorJob())
       const cehEffective = ceh === "root" && !isWrongSupArg;
       setMetric(
         parentVal,
@@ -168,7 +165,7 @@
   }
 
   // ------------------------------------------------------------------------
-  // 2. Module 05: Flow Backpressure & Hot/Cold Strategy Decider
+  // 2. Chapter 08: Flow Backpressure & Hot/Cold Strategy Decider
   // ------------------------------------------------------------------------
   function initFlowDecider() {
     const box = document.getElementById("sim-flow-box");
@@ -282,7 +279,6 @@
           (speed === "fast_prod_latest" ? ".conflate()\n" : ".buffer(Channel.BUFFERED)\n") +
           ".flowOn(Dispatchers.IO)";
       } else {
-        // Default: ui_state
         carrier = sharing === "single_cold" ? "Cold Flow<T>" : "StateFlow<UiState>";
         cSub = sharing === "app_global" ? "进程级只读 StateFlow（SharingStarted.Eagerly）" : "单向数据流状态容器（asStateFlow 只读暴露）";
         op = speed === "cancel_prev" ? "collectLatest / flatMapLatest" : speed === "fast_prod_keep" ? "buffer(64)" : "conflate (StateFlow 内置)";

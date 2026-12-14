@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-font="md">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="剖解 Flow 冷流收集与 flowOn 异步 ChannelFlow 线程切换原理、buffer/conflate/collectLatest/flatMapLatest 背压矩阵、StateFlow 与 SharedFlow 参数对比、repeatOnLifecycle 收集规范与 Channel/callbackFlow 桥接，内置交互式背压与冷热流决策器。" />
+  <title>第 8 章：Flow 冷热流与 Channel 协作选型指南 · Kotlin Coroutines 深度指南</title>
+  <link rel="stylesheet" href="../assets/styles.css" />
+</head>
+<body data-base=".." data-book-id="kotlin-coroutines-manual" data-chapter-slug="08-flow-channel-synergy.html" data-chapter-title="第 8 章：Flow 冷热流与 Channel 协作选型指南">
+  <div id="reading-progress" aria-hidden="true"></div>
+
+  <header class="top-header">
+    <div class="header-left">
+      <button id="menu-btn" class="menu-btn" aria-label="打开书目导航">☰</button>
+      <a class="brand" href="../index.html">
+        <span>Kotlin Coroutines 深度指南</span>
+        <span class="brand-badge">v2.0 电子书版</span>
+      </a>
+      <span class="header-chapter-pill">第 08 / 10 章 · Flow 冷热流与 Channel</span>
+    </div>
+    <div class="header-right">
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="全书搜索">
+        <span>🔍 <span class="search-text">全书搜索源码 / 踩坑...</span></span>
+        <span class="search-kbd">⌘K</span>
+      </button>
+      <button id="font-toggle" class="icon-btn" type="button" aria-label="调整字号">字号 A</button>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换主题">🌙 暗黑</button>
+    </div>
+  </header>
+
+  <div id="sidebar-overlay" class="sidebar-overlay"></div>
+
+  <div class="layout" id="top">
+    <aside id="sidebar" class="sidebar" aria-label="全书目录与本章大纲">
+      <div class="book-progress-bar">
+        <span>📚 阅读进度</span>
+        <strong id="book-progress-text" data-total="10">已读 0 / 10 章</strong>
+      </div>
+      <ul class="module-nav-list" style="margin-bottom:10px;padding-bottom:8px;"><li><a class="module-nav-link" href="../index.html"><span class="mod-num">📖</span><span>返回电子书封面与总目录</span></a></li></ul>
+      <details class="sidebar-part" open><summary>第一篇：协程核心模型与结构化并发</summary><ul><li data-track-slug="01-coroutines-builders.html"><a class="module-nav-link " href="./01-coroutines-builders.html"><span class="mod-num">01</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">协程模型与启动模式</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="02-context-structured-concurrency.html"><a class="module-nav-link " href="./02-context-structured-concurrency.html"><span class="mod-num">02</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Context 与结构化并发</span><span class="read-check" title="已阅读">✓</span></a></li></ul></details>
+      <details class="sidebar-part" open><summary>第二篇：编译器状态机与调度取消内核</summary><ul><li data-track-slug="03-suspend-cps-bytecode.html"><a class="module-nav-link " href="./03-suspend-cps-bytecode.html"><span class="mod-num">03</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">CPS 变换与字节码</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="04-cancellable-continuation-timeout.html"><a class="module-nav-link " href="./04-cancellable-continuation-timeout.html"><span class="mod-num">04</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">可取消续体与超时内核</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="05-dispatchers-workstealing.html"><a class="module-nav-link " href="./05-dispatchers-workstealing.html"><span class="mod-num">05</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">调度器与工作窃取内核</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="06-cooperative-cancellation.html"><a class="module-nav-link " href="./06-cooperative-cancellation.html"><span class="mod-num">06</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">协作式取消与 Job 状态机</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="07-exception-supervisor.html"><a class="module-nav-link " href="./07-exception-supervisor.html"><span class="mod-num">07</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">异常传播与 Supervisor</span><span class="read-check" title="已阅读">✓</span></a></li></ul></details>
+      <details class="sidebar-part" open><summary>第三篇：响应式流、并发同步与 Android 排障宝典</summary><ul><li data-track-slug="08-flow-channel-synergy.html"><a class="module-nav-link current" href="./08-flow-channel-synergy.html"><span class="mod-num">08</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Flow 冷热流与 Channel</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="09-concurrency-android-jetpack.html"><a class="module-nav-link " href="./09-concurrency-android-jetpack.html"><span class="mod-num">09</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">并发同步与 Jetpack 落地</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="10-testing-pitfalls-appendix.html"><a class="module-nav-link " href="./10-testing-pitfalls-appendix.html"><span class="mod-num">10</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">测试、排障与 Top 18 坑</span><span class="read-check" title="已阅读">✓</span></a></li></ul></details>
+      <div class="sidebar-section-title" style="margin-top:12px;border-top:1px solid var(--border-color);padding-top:12px;">
+        <span>本章大纲</span>
+        <span>约 19 分钟</span>
+      </div>
+      <ul class="toc-list">
+        <li><a class="toc-link level-h2" href="#sec-8-1">8.1 Flow 冷流本质、Context Preservation 与 flowOn 线程切换源码</a></li>
+        <li><a class="toc-link level-h3" href="#sec-8-1-context-preservation">上下文保持约束（Context Preservation）与 flowOn 双协程解耦</a></li>
+        <li><a class="toc-link level-h2" href="#sec-8-2">8.2 背压与并发转换操作符深度对比矩阵</a></li>
+        <li><a class="toc-link level-h2" href="#sec-8-3">8.3 热流 StateFlow vs SharedFlow 与 stateIn / shareIn 黄金配置</a></li>
+        <li><a class="toc-link level-h3" href="#sec-8-3-matrix">StateFlow vs SharedFlow 核心参数对照</a></li>
+        <li><a class="toc-link level-h3" href="#sec-8-3-statein">ViewModel 标准范式：WhileSubscribed(5_000) 与不可变封装</a></li>
+        <li><a class="toc-link level-h2" href="#sec-8-4">8.4 Android 生命周期感知收集：repeatOnLifecycle 彻底替代 launchWhenStarted</a></li>
+        <li><a class="toc-link level-h2" href="#sec-8-5">8.5 Channel 并发队列与 callbackFlow 异步回调流桥接</a></li>
+        <li><a class="toc-link level-h3" href="#sec-8-5-capacity">Channel 四大缓冲区容量模式</a></li>
+        <li><a class="toc-link level-h3" href="#sec-8-5-callbackflow">callbackFlow 标准写法：严禁遗漏 awaitClose</a></li>
+        <li><a class="toc-link level-h2" href="#sec-8-6">8.6 交互式实验室：Flow 背压与冷热流架构决策器</a></li>
+      </ul>
+    </aside>
+
+    <main class="main-content">
+      <div class="content-container">
+        <div class="breadcrumb">
+          <a href="../index.html">📖 全书封面</a>
+          <span>/</span>
+          <span>第 08 章 · Flow 冷热流与 Channel</span>
+          <span>·</span>
+          <span class="read-time-pill">预计阅读 19 分钟</span>
+        </div>
+
+        <section class="hero module-hero">
+          <div class="hero-tags">
+            <span class="hero-tag">第三篇 · 第 8 章</span>
+            <span class="hero-tag">Kotlin 2.0</span><span class="hero-tag">kotlinx.coroutines 1.9</span><span class="hero-tag">源码级深度剖析</span>
+          </div>
+          <h1>第 8 章：Flow 冷热流与 Channel 协作选型指南</h1>
+          <p class="hero-desc">剖解 Flow 冷流收集与 flowOn 异步 ChannelFlow 线程切换原理、buffer/conflate/collectLatest/flatMapLatest 背压矩阵、StateFlow 与 SharedFlow 参数对比、repeatOnLifecycle 收集规范与 Channel/callbackFlow 桥接，内置交互式背压与冷热流决策器。</p>
+        </section>
+
+<div class="callout note">
+  <div class="callout-title">❓ 本章核心问题（带着问题读源码）</div>
+  <ol>
+    <li>为什么在 <code>flow { }</code> 构建器内部直接写 <code>withContext(Dispatchers.IO) { emit(x) }</code> 会直接崩溃？<code>flowOn</code> 底层是如何借助 <code>ChannelFlow</code> 实现“上游切线程 + 天然背压”的？</li>
+    <li><code>buffer</code>、<code>conflate</code>、<code>collectLatest</code> 与 <code>flatMapLatest</code> 在“保序、丢帧、中断旧计算”三个维度上应如何精准选型？</li>
+    <li><code>StateFlow</code> 与 <code>SharedFlow</code> 的底层参数矩阵差异是什么？为什么 ViewModel 几乎总是搭配 <code>SharingStarted.WhileSubscribed(5_000)</code> 与 <code>repeatOnLifecycle(STARTED)</code>？</li>
+    <li>同样是异步通信，什么时候该用冷 <code>Flow</code>、什么时候该用热 <code>StateFlow</code>/<code>SharedFlow</code>、什么时候又必须请出点对点 <code>Channel</code> 或 <code>callbackFlow</code>？</li>
+  </ol>
+</div>
+
+<section class="doc-section" id="sec-8-1">
+  <h2>8.1 Flow 冷流本质、Context Preservation 与 flowOn 线程切换源码</h2>
+  <p><code>Flow&lt;T&gt;</code> 是建立在 Kotlin 协程挂起机制之上的<strong>声明式异步冷数据流（Cold Stream）</strong>。剥开所有操作符的封装，<code>Flow</code> 的接口定义极其朴素——只有唯一一个挂起方法 <code>suspend fun collect(collector: FlowCollector&lt;T&gt;)</code>。</p>
+  <p>所谓<strong>冷流</strong>，意味着 <code>flow { emit(x) }</code> 仅仅构造了一个普通 Lambda 包装对象，<strong>在没有调用末端操作符（<code>collect</code> / <code>first</code> / <code>toList</code> / <code>launchIn</code>）之前，上游代码一行都不会执行</strong>；且每新增一个收集者，都会从头独立启动一次完整的生产流程。</p>
+
+  <h3 id="sec-8-1-context-preservation">上下文保持约束（Context Preservation）与 <code>flowOn</code> 双协程解耦</h3>
+  <p>为了确保下游消费者始终在自己期望的调度器（如 <code>Dispatchers.Main</code>）安全接收数据，<code>SafeCollector</code> 在每次 <code>emit()</code> 时都会校验 <code>currentContext === collectContext</code>。一旦在 <code>flow {}</code> 内部强行 <code>withContext(Dispatchers.IO) { emit(v) }</code>，运行时会立刻抛出 <code>IllegalStateException: Flow invariant is violated</code>！</p>
+  <p>官方唯一正确的上游切线程方式是 <strong><code>flowOn(dispatcher)</code></strong>：它只作用于<strong>其上游</strong>的所有操作符，底层通过 <code>ChannelFlowOperatorImpl</code> 架设一条<strong>异步生产者协程 + 默认容量 64 的 <code>Channel</code> 缓冲区</strong>，将上游生产与下游消费解耦在两个不同调度器的协程中并发运行；并且多个相邻的 <code>flowOn</code> / <code>buffer</code> 会通过 <code>FusibleFlow</code> 自动融合为单个 <code>Channel</code>，避免多余缓冲区开销。</p>
+
+  <div class="diagram-card">
+    <svg viewBox="0 0 920 350" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Flow 冷流收集、flowOn 异步 Channel 切换与背压管线图">
+      <defs>
+        <marker id="arr-sky-8" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+        </marker>
+        <marker id="arr-amb-8" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24" />
+        </marker>
+        <marker id="arr-grn-8" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
+        </marker>
+      </defs>
+
+      <rect x="0" y="0" width="920" height="350" rx="14" fill="#0f172a" />
+      <text x="26" y="32" fill="#f8fafc" font-size="14" font-weight="700" font-family="sans-serif">Flow 异步管线：flowOn(IO) / buffer() 背后的 ChannelFlow 双协程背压模型</text>
+
+      <!-- Upstream Zone (IO) -->
+      <rect x="24" y="54" width="338" height="196" rx="10" fill="#1e293b" stroke="#fbbf24" stroke-width="1.5" />
+      <rect x="38" y="66" width="176" height="24" rx="5" fill="#451a03" stroke="#fbbf24" />
+      <text x="126" y="82" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="700" font-family="monospace">上游协程 · Dispatchers.IO</text>
+
+      <rect x="38" y="106" width="136" height="58" rx="8" fill="#0f172a" stroke="#fbbf24" stroke-width="1.2" />
+      <text x="106" y="128" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700" font-family="monospace">flow { emit(x) }</text>
+      <text x="106" y="148" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="sans-serif">网络 / Room / 磁盘读取</text>
+
+      <line x1="174" y1="135" x2="206" y2="135" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#arr-amb-8)" />
+
+      <rect x="210" y="106" width="136" height="58" rx="8" fill="#0f172a" stroke="#fbbf24" stroke-width="1.2" />
+      <text x="278" y="128" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700" font-family="monospace">.map { parse() }</text>
+      <text x="278" y="148" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="sans-serif">受上游 flowOn 作用域覆盖</text>
+
+      <text x="193" y="196" text-anchor="middle" fill="#fde68a" font-size="10.5" font-family="sans-serif">上游仅受位于其下游的 flowOn 影响</text>
+      <text x="193" y="218" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="monospace">多个相邻 flowOn/buffer 自动融合 (Fuse)</text>
+
+      <!-- Middle Channel Bridge -->
+      <line x1="362" y1="135" x2="400" y2="135" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr-sky-8)" />
+      <rect x="404" y="82" width="166" height="114" rx="10" fill="#172554" stroke="#38bdf8" stroke-width="1.8" />
+      <text x="487" y="106" text-anchor="middle" fill="#38bdf8" font-size="12" font-weight="700" font-family="monospace">ChannelFlow 缓冲区</text>
+      <text x="487" y="126" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-family="monospace">capacity = 64 (默认)</text>
+      <rect x="422" y="140" width="24" height="22" rx="3" fill="#0284c7" />
+      <rect x="450" y="140" width="24" height="22" rx="3" fill="#0284c7" />
+      <rect x="478" y="140" width="24" height="22" rx="3" fill="#0284c7" />
+      <rect x="506" y="140" width="24" height="22" rx="3" fill="#1e293b" stroke="#38bdf8" />
+      <rect x="534" y="140" width="24" height="22" rx="3" fill="#1e293b" stroke="#38bdf8" />
+      <text x="487" y="182" text-anchor="middle" fill="#bae6fd" font-size="10" font-family="sans-serif">满时按背压策略挂起/丢弃</text>
+
+      <!-- Downstream Zone (Main) -->
+      <line x1="570" y1="135" x2="608" y2="135" stroke="#34d399" stroke-width="2" marker-end="url(#arr-grn-8)" />
+      <rect x="612" y="54" width="284" height="196" rx="10" fill="#1e293b" stroke="#34d399" stroke-width="1.5" />
+      <rect x="626" y="66" width="194" height="24" rx="5" fill="#064e3b" stroke="#34d399" />
+      <text x="723" y="82" text-anchor="middle" fill="#a7f3d0" font-size="11" font-weight="700" font-family="monospace">下游协程 · Dispatchers.Main</text>
+
+      <rect x="626" y="106" width="256" height="58" rx="8" fill="#0f172a" stroke="#34d399" stroke-width="1.2" />
+      <text x="754" y="128" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700" font-family="monospace">.catch { ... }.collect { renderUI() }</text>
+      <text x="754" y="148" text-anchor="middle" fill="#6ee7b7" font-size="10" font-family="sans-serif">始终运行在收集器所在 CoroutineContext</text>
+
+      <text x="754" y="196" text-anchor="middle" fill="#a7f3d0" font-size="10.5" font-family="sans-serif">SafeCollector 校验 Context Preservation</text>
+      <text x="754" y="218" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="sans-serif">严禁在 flow {} 内直接 withContext 切线程</text>
+
+      <!-- Bottom Footnote Bar -->
+      <rect x="24" y="268" width="872" height="62" rx="8" fill="#162033" stroke="#334155" />
+      <text x="42" y="292" fill="#38bdf8" font-size="11.5" font-weight="700" font-family="sans-serif">⚡ 背压天然传导机制（Suspension-based Backpressure）</text>
+      <text x="42" y="314" fill="#cbd5e1" font-size="10.5" font-family="sans-serif">无 buffer/flowOn 时，emit() 直接同步挂起等待下游 collect{} 结束（零缓冲区开销）；引入 flowOn/buffer 后，上下游并行提速，缓冲区满时自动挂起上游防 OOM。</text>
+    </svg>
+    <div class="diagram-caption">图 8-1：Flow 冷流执行模型、flowOn 触发的 ChannelFlow 双协程解耦与挂起式背压管线</div>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-8-2">
+  <h2>8.2 背压与并发转换操作符深度对比矩阵</h2>
+  <p>当上游生产速率远超下游消费速率（例如每秒 60 帧传感器采样或高频用户输入）时，背压操作符直接决定了 App 的流畅度与内存水位：</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>操作符</th>
+          <th>是否保留全部数据</th>
+          <th>下游正处理旧值时来新值怎么办？</th>
+          <th>上下游是否并发</th>
+          <th>经典生产场景</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>默认（无背压符）</td>
+          <td>100% 保留</td>
+          <td>上游 <code>emit()</code> 挂起，直到下游 <code>collect</code> 处理完当前值</td>
+          <td>否（串行）</td>
+          <td>普通有序流处理、强一致数据库写入</td>
+        </tr>
+        <tr>
+          <td><code>buffer(capacity)</code></td>
+          <td>100% 保留（满时挂起上游）</td>
+          <td>新值写入 <code>Channel</code> 缓冲区，下游按序逐条处理，不丢数据</td>
+          <td><strong>是</strong>（显著降低总耗时）</td>
+          <td>生产者与消费者都耗时，但每条记录都不能丢（如日志批量入库）</td>
+        </tr>
+        <tr>
+          <td><code>conflate()</code></td>
+          <td><strong>丢弃中间积压值</strong></td>
+          <td>底层等价 <code>buffer(CONFLATED)</code>：下游跑完当前项，缓冲槽只覆盖保留最新一条</td>
+          <td><strong>是</strong></td>
+          <td>股票行情刷新、下载进度条、GPS 定位坐标渲染</td>
+        </tr>
+        <tr>
+          <td><code>collectLatest {}</code></td>
+          <td><strong>丢弃 + 中断旧处理</strong></td>
+          <td><strong>立刻取消正在执行的下游旧代码块</strong>，马上重启执行最新值！</td>
+          <td><strong>是</strong></td>
+          <td>实时搜索联想、筛选条件快速切换（旧计算立即止损）</td>
+        </tr>
+        <tr>
+          <td><code>flatMapLatest {}</code></td>
+          <td><strong>取消旧子流</strong></td>
+          <td>上游来新值时，立刻取消上一个映射出的内层 <code>Flow</code>，切换收集新内层流</td>
+          <td><strong>是</strong></td>
+          <td>用户切换 Tab / 账号 ID 后重新订阅新数据源</td>
+        </tr>
+        <tr>
+          <td><code>flatMapConcat</code> / <code>flatMapMerge</code></td>
+          <td>100% 保留</td>
+          <td><code>Concat</code> 严格顺序收集内层流；<code>Merge(concurrency)</code> 并发收集多个内层流（不保序）</td>
+          <td><code>Merge</code> 并发</td>
+          <td>批量详情请求聚合（<code>flatMapMerge(concurrency = 4)</code>）</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout note">
+    <div class="callout-title">📌 异常透明性原则：<code>.catch { }</code> 只捕获上游异常！</div>
+    <p>严禁在 <code>flow { try { emit(x) } catch (e: Exception) { ... } }</code> 内用 <code>try-catch</code> 包裹 <code>emit()</code>（这会把下游收集器抛出的异常错误吞掉，违背 Exception Transparency 约束）。请统一使用声明式操作符 <strong><code>.catch { e -&gt; emit(fallback) }</code></strong>——它只拦截位于它<strong>上游</strong>的异常，且绝不吞掉下游取消信号。</p>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-8-3">
+  <h2>8.3 热流 StateFlow vs SharedFlow 与 stateIn / shareIn 黄金配置</h2>
+  <p>冷流每次订阅都重新执行上游逻辑，这在多界面共享状态或配置变更旋转屏幕时非常浪费。热流（Hot Flow）即使没有订阅者也可独立存在，并支持多播广播。</p>
+
+  <h3 id="sec-8-3-matrix">StateFlow vs SharedFlow 核心参数对照</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>特性维度</th>
+          <th><code>StateFlow&lt;T&gt;</code></th>
+          <th><code>SharedFlow&lt;T&gt;</code></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>定位本质</strong></td>
+          <td>状态容器（始终持有唯一最新快照 <code>.value</code>），全面替代 <code>LiveData</code></td>
+          <td>通用热事件广播总线（可配置重放历史、缓冲容量与溢出策略）</td>
+        </tr>
+        <tr>
+          <td><strong>初始值要求</strong></td>
+          <td><strong>必须提供初始值</strong>（消除可空与未初始化焦虑）</td>
+          <td>不需要初始值</td>
+        </tr>
+        <tr>
+          <td><strong>核心等价参数</strong></td>
+          <td><code>replay = 1</code>, <code>extraBufferCapacity = 0</code>, <code>onBufferOverflow = DROP_OLDEST</code></td>
+          <td>默认 <code>replay = 0</code>, <code>extraBufferCapacity = 0</code>, <code>onBufferOverflow = SUSPEND</code></td>
+        </tr>
+        <tr>
+          <td><strong>去重语义（Equality）</strong></td>
+          <td><strong>内置防抖去重</strong>（<code>equals()</code> 相等的值不会再次发射！）</td>
+          <td>不去重，相同值连续发射全量送达</td>
+        </tr>
+        <tr>
+          <td><strong>并发原子更新</strong></td>
+          <td>提供 <strong><code>_state.update { it.copy(...) }</code></strong>（底层 CAS 循环防并发丢更新）</td>
+          <td>需注意 <code>tryEmit</code> 在默认无缓冲且无订阅者时会<strong>直接返回 <code>false</code> 静默丢事件！</strong></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="sec-8-3-statein">ViewModel 标准范式：<code>WhileSubscribed(5_000)</code> 与不可变封装</h3>
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>FeedViewModel.kt — 单向数据流（UDF）+ 5 秒旋转保活 + 避免暴露可变流</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">package com.example.app.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+
+class FeedViewModel(repo: FeedRepository) : ViewModel() {
+
+    // 1. 冷流转热流：SharingStarted.WhileSubscribed(5_000) 是 Android 官方黄金公式！
+    // - 屏幕旋转（耗时通常 &lt; 1s）：5 秒宽限期内上游不断开，零重复请求！
+    // - 用户按 Home 退到后台超过 5 秒：自动停止上游定位/WebSocket/Room 监听，极致省电！
+    val uiState: StateFlow&lt;FeedUiState&gt; = repo.observeFeedStream()
+        .map&lt;List&lt;FeedItem&gt;, FeedUiState&gt; { FeedUiState.Success(it) }
+        .catch { emit(FeedUiState.Error(it.message ?: "Unknown")) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000L),
+            initialValue = FeedUiState.Loading
+        )
+
+    // 2. 严格封装可变热流：只对外暴露只读 SharedFlow，禁止 UI 层反向修改状态
+    private val _events = MutableSharedFlow&lt;UiEvent&gt;(
+        replay = 0,
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val events: SharedFlow&lt;UiEvent&gt; = _events.asSharedFlow()
+}</code></pre>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-8-4">
+  <h2>8.4 Android 生命周期感知收集：repeatOnLifecycle 彻底替代 launchWhenStarted</h2>
+  <p>早期 <code>androidx.lifecycle</code> 中的 <code>launchWhenStarted</code> 已被 Google 正式废弃（Deprecated）：因为它在界面退后台进入 <code>STOPPED</code> 时，仅用 <code>PausingDispatcher</code> <strong>暂停协程体</strong>而不取消上游流——导致上游的 GPS 定位、WebSocket 长连接或数据库监听在后台依然全速空转耗电！</p>
+  <p>现代 Android 工程必须统一使用 <strong><code>repeatOnLifecycle(Lifecycle.State.STARTED)</code></strong>（Jetpack Compose 中直接使用 <code>collectAsStateWithLifecycle()</code>）：进入 <code>STARTED</code> 自动启动收集，退至 <code>STOPPED</code> <strong>立即取消收集协程并通知上游停流</strong>，回到前台再自动恢复。</p>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>FeedFragment.kt — viewLifecycleOwner + repeatOnLifecycle 并发收集多条 Flow</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+    super.onViewCreated(view, savedInstanceState)
+    // Fragment 铁律：务必使用 viewLifecycleOwner，防止 View 重建后叠加多个重复收集器！
+    viewLifecycleOwner.lifecycleScope.launch {
+        viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // 多条流收集必须在 repeatOnLifecycle 内部分别 launch，因为 collect() 会永驻挂起！
+            launch {
+                viewModel.uiState.collect { state -&gt; render(state) }
+            }
+            launch {
+                viewModel.events.collect { event -&gt; handleEvent(event) }
+            }
+        }
+    }
+}</code></pre>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-8-5">
+  <h2>8.5 Channel 并发队列与 callbackFlow 异步回调流桥接</h2>
+  <p>与面向声明式数据变换的 <code>Flow</code> 不同，<code>Channel&lt;T&gt;</code> 是基于 CSP 模型的<strong>热并发通信管道（类似挂起版 <code>BlockingQueue</code>）</strong>：每条消息只会被<strong>唯一一个消费者</strong>领走（点对点 / 多 Worker 竞争消费 Fan-out，而非多播广播）。</p>
+
+  <h3 id="sec-8-5-capacity">Channel 四大缓冲区容量模式</h3>
+  <ul>
+    <li><code>Channel.RENDEZVOUS</code>（容量 0，默认）：严格握手交接，<code>send()</code> 与 <code>receive()</code> 必须同时就绪，否则先到者挂起。</li>
+    <li><code>Channel.BUFFERED</code>（默认容量 64）：满 64 时 <code>send()</code> 挂起，适合绝大多数生产-消费缓冲与一次性 UI 事件通道。</li>
+    <li><code>Channel.CONFLATED</code>（容量 1 + 覆盖旧值）：<code>send()</code> 永不挂起，新值覆盖未消费的旧值。</li>
+    <li><code>Channel.UNLIMITED</code>（无界链表）：<code>send()</code> 永不挂起，但消费者过慢会引发 OOM，生产慎用。</li>
+  </ul>
+
+  <h3 id="sec-8-5-callbackflow"><code>callbackFlow</code> 标准写法：严禁遗漏 <code>awaitClose</code></h3>
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>NetworkMonitor.kt — 将多值回调 SDK 桥接为支持自动反注册的冷 Flow</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">package com.example.app.network
+
+import android.net.ConnectivityManager
+import android.net.Network
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+fun ConnectivityManager.observeNetworkAvailable(): Flow&lt;Boolean&gt; = callbackFlow {
+    val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            // 非挂起回调线程内使用 trySend（而非挂起的 send）投递到内置缓冲 Channel
+            trySend(true)
+        }
+        override fun onLost(network: Network) {
+            trySend(false)
+        }
+    }
+    registerDefaultNetworkCallback(callback)
+
+    // 铁律：callbackFlow 末尾必须调用 awaitClose { ... }！
+    // 1. 保持协程挂起存活接收回调；2. 下游取消或关闭时自动反注册监听器，杜绝内存泄漏！
+    awaitClose {
+        unregisterNetworkCallback(callback)
+    }
+}.conflate().distinctUntilChanged()</code></pre>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-8-6">
+  <h2>8.6 交互式实验室：Flow 背压与冷热流架构决策器</h2>
+  <p>根据业务场景选择<strong>数据语义、生产/消费速率比、多订阅共享策略</strong>，即时生成最优的响应式流选型、生命周期收集建议与可直接落地的 Kotlin 代码模板：</p>
+
+  <div class="widget-box" id="sim-flow-box">
+    <div class="widget-header">
+      <span class="widget-title">🌊 Flow Backpressure &amp; Hot/Cold Strategy Decider</span>
+      <span class="tag-chip cache">Android / Kotlin 架构选型助手</span>
+    </div>
+    <div class="widget-grid">
+      <div class="form-group">
+        <label for="sim-flow-kind"><span>1. 核心业务数据语义</span></label>
+        <select id="sim-flow-kind">
+          <option value="ui_state">持续 UI 状态快照（加载中 / 列表 / 错误）</option>
+          <option value="oneshot">一次性 UI 指令（Toast / 弹窗 / 页面跳转）</option>
+          <option value="search">实时输入联想 / 筛选条件防抖搜索</option>
+          <option value="sensor">高频传感器 / 股票行情 / 进度条推送</option>
+          <option value="callback_sdk">第三方多值回调 SDK（定位 / 网络 / BLE）</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="sim-flow-speed"><span>2. 生产 vs 消费速率关系</span></label>
+        <select id="sim-flow-speed">
+          <option value="balanced">速率均衡，每条数据必须完整处理</option>
+          <option value="fast_prod_keep">上游极快且数据不可丢失（如落盘日志）</option>
+          <option value="fast_prod_latest">上游极快，只需渲染最新状态即可</option>
+          <option value="cancel_prev">新请求到达时应立即中断旧任务</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="sim-flow-sharing"><span>3. 多界面共享与屏幕旋转策略</span></label>
+        <select id="sim-flow-sharing">
+          <option value="vm_rotate">ViewModel 内共享 + 旋转保活 + 后台停流</option>
+          <option value="single_cold">单次按需拉取，无需跨界面共享</option>
+          <option value="app_global">进程级全局常驻广播（多页面实时监听）</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="sim-results">
+      <div class="sim-metric">
+        <div class="sim-metric-label">首选核心载体</div>
+        <div class="sim-metric-val" id="sim-flow-carrier">--</div>
+        <div class="sim-metric-sub" id="sim-flow-carrier-sub"></div>
+      </div>
+      <div class="sim-metric">
+        <div class="sim-metric-label">推荐背压操作符</div>
+        <div class="sim-metric-val" id="sim-flow-op">--</div>
+        <div class="sim-metric-sub" id="sim-flow-op-sub"></div>
+      </div>
+      <div class="sim-metric">
+        <div class="sim-metric-label">推荐生命周期收集</div>
+        <div class="sim-metric-val" id="sim-flow-life">--</div>
+        <div class="sim-metric-sub" id="sim-flow-life-sub"></div>
+      </div>
+    </div>
+
+    <div class="code-block" style="margin-top:14px;margin-bottom:0;">
+      <div class="code-header">
+        <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span id="sim-flow-code-title">推荐架构模板代码</span></div>
+      </div>
+      <pre><code id="sim-flow-code" data-lang="kotlin">// 选择上方参数自动生成模板...</code></pre>
+    </div>
+  </div>
+</section>
+
+<div class="callout tip">
+  <div class="callout-title">✅ 本章核心速记 / 实践检查清单</div>
+  <ul>
+    <li><strong>线程与异常规范</strong>：上游切线程只用 <code>.flowOn(dispatcher)</code>（严禁在 <code>flow{}</code> 内 <code>withContext</code>）；异常捕获用 <code>.catch{}</code> 遵守异常透明性。</li>
+    <li><strong>ViewModel 状态流黄金公式</strong>：<code>stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)</code>，并发更新用 <code>_state.update { ... }</code>，对外只暴露 <code>asStateFlow()</code>。</li>
+    <li><strong>生命周期收集铁律</strong>：View 体系用 <code>viewLifecycleOwner.repeatOnLifecycle(STARTED)</code>，Compose 用 <code>collectAsStateWithLifecycle()</code>，彻底消灭 <code>launchWhenStarted</code>。</li>
+    <li><strong>回调流与通道选型</strong>：多值回调必用 <code>callbackFlow + trySend + awaitClose</code>；点对点单消费者一次性事件可选 UI State 事件队列或 <code>Channel(BUFFERED).receiveAsFlow()</code>。</li>
+  </ul>
+</div>
+
+
+        <nav class="page-pager" aria-label="章节翻页">
+  <a class="pager-card" href="./07-exception-supervisor.html"><span class="pager-label">← 上一章</span><span class="pager-title">第 7 章：异常传播机制、SupervisorJob 隔离边界与交互模拟器</span></a>
+  <a class="pager-card next" href="./09-concurrency-android-jetpack.html"><span class="pager-label">下一章 →</span><span class="pager-title">第 9 章：协程并发安全（Mutex/Semaphore）与 Android Jetpack 工程落地</span></a>
+</nav>
+
+        <footer class="manual-footer">
+          <p><strong>Kotlin 协程深度技术电子书：从结构化并发、CPS 状态机到 Android 工程排障</strong> · <a href="../index.html" style="color:var(--accent);text-decoration:none;font-weight:700;">返回电子书封面与总目录</a></p>
+          <p>按 <code>⌘K</code> / <code>Ctrl+K</code> 可跨全书 10 章实时检索源码类名、架构图与踩坑点。</p>
+        </footer>
+      </div>
+    </main>
+  </div>
+
+  <div id="search-modal" class="search-modal" role="dialog" aria-modal="true" aria-label="全书搜索">
+    <div class="search-dialog">
+      <div class="search-input-wrap">
+        <span>🔍</span>
+        <input id="search-input" type="text" data-hint="跨全书 10 章实时搜索：ContinuationImpl、CancellableContinuationImpl、CoroutineScheduler、JobSupport、SupervisorJob、flowOn、Mutex、runTest..." placeholder="跨全书 10 章实时搜索：ContinuationImpl、CancellableContinuationImpl、CoroutineScheduler、JobSupport、SupervisorJob、flowOn、Mutex、runTest..." autocomplete="off" />
+        <button id="search-close" class="icon-btn" type="button" style="height:28px;padding:0 10px;font-size:0.78rem;">ESC</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <button id="back-to-top" type="button" aria-label="返回顶部" title="返回顶部">↑</button>
+
+  <script src="../assets/search-index.js"></script>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/extra.js"></script>
+</body>
+</html>

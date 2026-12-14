@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-font="md">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="深入 Kotlin 编译器 CPS 续体传递变换，逐行对照反编译后的 ContinuationImpl 状态机（label、COROUTINE_SUSPENDED、局部变量 Spill 与置空优化），深挖 BaseContinuationImpl.resumeWith() 外层 while(true) 蹦床循环防栈溢出原理。" />
+  <title>第 3 章：suspend 挂起函数底层：CPS 变换与状态机字节码深潜 · Kotlin Coroutines 深度指南</title>
+  <link rel="stylesheet" href="../assets/styles.css" />
+</head>
+<body data-base=".." data-book-id="kotlin-coroutines-manual" data-chapter-slug="03-suspend-cps-bytecode.html" data-chapter-title="第 3 章：suspend 挂起函数底层：CPS 变换与状态机字节码深潜">
+  <div id="reading-progress" aria-hidden="true"></div>
+
+  <header class="top-header">
+    <div class="header-left">
+      <button id="menu-btn" class="menu-btn" aria-label="打开书目导航">☰</button>
+      <a class="brand" href="../index.html">
+        <span>Kotlin Coroutines 深度指南</span>
+        <span class="brand-badge">v2.0 电子书版</span>
+      </a>
+      <span class="header-chapter-pill">第 03 / 10 章 · CPS 变换与字节码</span>
+    </div>
+    <div class="header-right">
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="全书搜索">
+        <span>🔍 <span class="search-text">全书搜索源码 / 踩坑...</span></span>
+        <span class="search-kbd">⌘K</span>
+      </button>
+      <button id="font-toggle" class="icon-btn" type="button" aria-label="调整字号">字号 A</button>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换主题">🌙 暗黑</button>
+    </div>
+  </header>
+
+  <div id="sidebar-overlay" class="sidebar-overlay"></div>
+
+  <div class="layout" id="top">
+    <aside id="sidebar" class="sidebar" aria-label="全书目录与本章大纲">
+      <div class="book-progress-bar">
+        <span>📚 阅读进度</span>
+        <strong id="book-progress-text" data-total="10">已读 0 / 10 章</strong>
+      </div>
+      <ul class="module-nav-list" style="margin-bottom:10px;padding-bottom:8px;"><li><a class="module-nav-link" href="../index.html"><span class="mod-num">📖</span><span>返回电子书封面与总目录</span></a></li></ul>
+      <details class="sidebar-part" open><summary>第一篇：协程核心模型与结构化并发</summary><ul><li data-track-slug="01-coroutines-builders.html"><a class="module-nav-link " href="./01-coroutines-builders.html"><span class="mod-num">01</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">协程模型与启动模式</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="02-context-structured-concurrency.html"><a class="module-nav-link " href="./02-context-structured-concurrency.html"><span class="mod-num">02</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Context 与结构化并发</span><span class="read-check" title="已阅读">✓</span></a></li></ul></details>
+      <details class="sidebar-part" open><summary>第二篇：编译器状态机与调度取消内核</summary><ul><li data-track-slug="03-suspend-cps-bytecode.html"><a class="module-nav-link current" href="./03-suspend-cps-bytecode.html"><span class="mod-num">03</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">CPS 变换与字节码</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="04-cancellable-continuation-timeout.html"><a class="module-nav-link " href="./04-cancellable-continuation-timeout.html"><span class="mod-num">04</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">可取消续体与超时内核</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="05-dispatchers-workstealing.html"><a class="module-nav-link " href="./05-dispatchers-workstealing.html"><span class="mod-num">05</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">调度器与工作窃取内核</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="06-cooperative-cancellation.html"><a class="module-nav-link " href="./06-cooperative-cancellation.html"><span class="mod-num">06</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">协作式取消与 Job 状态机</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="07-exception-supervisor.html"><a class="module-nav-link " href="./07-exception-supervisor.html"><span class="mod-num">07</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">异常传播与 Supervisor</span><span class="read-check" title="已阅读">✓</span></a></li></ul></details>
+      <details class="sidebar-part" open><summary>第三篇：响应式流、并发同步与 Android 排障宝典</summary><ul><li data-track-slug="08-flow-channel-synergy.html"><a class="module-nav-link " href="./08-flow-channel-synergy.html"><span class="mod-num">08</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Flow 冷热流与 Channel</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="09-concurrency-android-jetpack.html"><a class="module-nav-link " href="./09-concurrency-android-jetpack.html"><span class="mod-num">09</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">并发同步与 Jetpack 落地</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="10-testing-pitfalls-appendix.html"><a class="module-nav-link " href="./10-testing-pitfalls-appendix.html"><span class="mod-num">10</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">测试、排障与 Top 18 坑</span><span class="read-check" title="已阅读">✓</span></a></li></ul></details>
+      <div class="sidebar-section-title" style="margin-top:12px;border-top:1px solid var(--border-color);padding-top:12px;">
+        <span>本章大纲</span>
+        <span>约 21 分钟</span>
+      </div>
+      <ul class="toc-list">
+        <li><a class="toc-link level-h2" href="#sec-3-1">3.1 CPS 续体传递变换（Continuation-Passing Style）编译器内核</a></li>
+        <li><a class="toc-link level-h3" href="#sec-3-1-signature">编译前后字节码签名对照</a></li>
+        <li><a class="toc-link level-h2" href="#sec-3-2">3.2 ContinuationImpl 反编译状态机源码逐行精读</a></li>
+        <li><a class="toc-link level-h3" href="#sec-3-2-decompiled">完整反编译状态机代码（等价 Java 还原）</a></li>
+        <li><a class="toc-link level-h2" href="#sec-3-3">3.3 BaseContinuationImpl.resumeWith()：外层 while(true) 防栈溢出原理</a></li>
+        <li><a class="toc-link level-h3" href="#sec-3-3-stacktrace">异步异常堆栈还原（Stacktrace Recovery）的底层黑科技</a></li>
+        <li><a class="toc-link level-h2" href="#sec-3-4">3.4 协程启动全链路：从 Lambda 到 Dispatcher 拦截派发</a></li>
+      </ul>
+    </aside>
+
+    <main class="main-content">
+      <div class="content-container">
+        <div class="breadcrumb">
+          <a href="../index.html">📖 全书封面</a>
+          <span>/</span>
+          <span>第 03 章 · CPS 变换与字节码</span>
+          <span>·</span>
+          <span class="read-time-pill">预计阅读 21 分钟</span>
+        </div>
+
+        <section class="hero module-hero">
+          <div class="hero-tags">
+            <span class="hero-tag">第二篇 · 第 3 章</span>
+            <span class="hero-tag">Kotlin 2.0</span><span class="hero-tag">kotlinx.coroutines 1.9</span><span class="hero-tag">源码级深度剖析</span>
+          </div>
+          <h1>第 3 章：suspend 挂起函数底层：CPS 变换与状态机字节码深潜</h1>
+          <p class="hero-desc">深入 Kotlin 编译器 CPS 续体传递变换，逐行对照反编译后的 ContinuationImpl 状态机（label、COROUTINE_SUSPENDED、局部变量 Spill 与置空优化），深挖 BaseContinuationImpl.resumeWith() 外层 while(true) 蹦床循环防栈溢出原理。</p>
+        </section>
+
+<div class="callout note">
+  <div class="callout-title">❓ 本章核心问题（带着问题读源码）</div>
+  <ol>
+    <li>Kotlin 编译器是如何通过 <strong>CPS（Continuation-Passing Style）变换</strong>，把一个 <code>suspend fun</code> 在不依赖特殊 JVM 指令的前提下编译为普通字节码的？</li>
+    <li>反编译后的 <code>ContinuationImpl</code> 状态机如何用 <code>label</code>、<code>COROUTINE_SUSPENDED</code> 与 <code>L$0</code> 字段实现暂停/恢复？为什么同一个函数挂起 10 次也只 <code>new</code> 一次状态机对象？</li>
+    <li>嵌套 5000 层 <code>suspend</code> 函数从最底层异步恢复时，<code>BaseContinuationImpl.resumeWith()</code> 如何借助外层 <code>while(true)</code> 蹦床循环保证仅消耗 O(1) 栈帧而不触发 <code>StackOverflowError</code>？</li>
+    <li>编译器何时触发<strong>尾调用消除（Tail-Call Optimization）</strong>做到零状态机分配？在 Debug 模式下，断裂在不同线程的异步堆栈又是如何通过 <code>@DebugMetadata</code> 拼接还原的？</li>
+  </ol>
+</div>
+
+<section class="doc-section" id="sec-3-1">
+  <h2>3.1 CPS 续体传递变换（Continuation-Passing Style）编译器内核</h2>
+  <p><code>suspend</code> 是 Kotlin 协程唯一内置在语言语法层面的关键字。与 JVM 早期尝试的字节码插桩协程库（如 Quasar）或 Java 21 的 Virtual Threads（在 JVM 运行时挂起并拷贝栈帧）不同，Kotlin 选择了一条<strong>纯编译期、跨平台（JVM / Android ART / Native / JS / Wasm）、零额外运行时特权</strong>的路线：<strong>CPS 续体传递变换</strong>。</p>
+  <p>Kotlin 编译器在后端 IR 阶段会对每一个 <code>suspend fun</code> 执行两项根本性改写：</p>
+  <ol>
+    <li><strong>参数列表末尾追加隐式续体参数</strong>：插入 <code>$completion: Continuation&lt;T&gt;</code>，代表“当前挂起函数执行完毕后，接下来要继续运行的剩余计算（The Rest of Computation）”。</li>
+    <li><strong>返回值类型擦除为 <code>Any?</code>（JVM <code>Object</code>）</strong>：因为挂起函数在运行时存在两种互斥结果——要么<strong>同步直接返回业务值 <code>T</code></strong>，要么<strong>真正挂起并返回哨兵单例 <code>IntrinsicsKt.getCOROUTINE_SUSPENDED()</code></strong>（通知调用方立刻 <code>return</code> 退出当前方法栈帧，归还物理线程）。</li>
+  </ol>
+
+  <h3 id="sec-3-1-signature">编译前后字节码签名对照</h3>
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>OrderUseCase.kt — 开发者编写的直观顺序代码</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">suspend fun checkoutOrder(orderId: String): Receipt {
+    val token = fetchAuthToken()              // 挂起点 1
+    val order = queryOrder(orderId, token)    // 挂起点 2（依赖跨挂起点局部变量 orderId &amp; token）
+    return submitPayment(order)               // 挂起点 3（最终状态返回）
+}</code></pre>
+  </div>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-java">JAVA</span><span>OrderUseCaseKt.class — 编译器 CPS 变换后的 JVM 真实方法签名</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="java">// 1. 原始返回类型 Receipt 擦除为 Object（可返回 Receipt 实例，或哨兵 COROUTINE_SUSPENDED）
+// 2. 参数列表末尾自动注入 Continuation&lt;? super Receipt&gt; $completion
+@Nullable
+public static final Object checkoutOrder(
+    @NotNull String orderId,
+    @NotNull Continuation&lt;? super Receipt&gt; $completion
+)</code></pre>
+  </div>
+
+  <div class="callout note">
+    <div class="callout-title">📌 <code>Continuation&lt;T&gt;</code> 接口极简定义（仅 1 个属性 + 1 个方法）</div>
+    <p>整个协程宇宙的基石位于标准库 <code>kotlin.coroutines.Continuation</code>：它只包含 <code>val context: CoroutineContext</code> 与 <code>fun resumeWith(result: Result&lt;T&gt;)</code>。所谓“挂起后恢复”，底层本质就是在异步回调就绪时调用 <code>continuation.resumeWith(Result.success(value))</code> 或 <code>Result.failure(exception)</code>。</p>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-3-2">
+  <h2>3.2 ContinuationImpl 反编译状态机源码逐行精读</h2>
+  <p>当一个 <code>suspend</code> 函数内部包含多个挂起点（非单一尾调用）时，编译器会自动为该函数生成一个继承自 <code>ContinuationImpl</code> 的匿名状态机类。该对象身兼两职：既是<strong>保存挂起上下文与局部变量的堆帧（Heap Stack Frame）</strong>，又是<strong>传递给下层挂起函数的 <code>Continuation</code> 回调实例</strong>。</p>
+
+  <h3 id="sec-3-2-decompiled">完整反编译状态机代码（等价 Java 还原）</h3>
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-java">JAVA</span><span>checkoutOrder() 反编译生成的 ContinuationImpl 状态机（含 label、Spill 字段与重入复用）</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="java">public static final Object checkoutOrder(String orderId, Continuation&lt;? super Receipt&gt; $completion) {
+    // 1. 状态机复用技巧：如果是从 resumeWith() 重入，直接复用已有状态机，避免重复 new 对象！
+    CheckoutOrderContinuation $continuation;
+    label_check: {
+        if ($completion instanceof CheckoutOrderContinuation) {
+            $continuation = (CheckoutOrderContinuation) $completion;
+            // 高位标志位 Int.MIN_VALUE (0x80000000) 判断是否为自身重入
+            if (($continuation.label &amp; Integer.MIN_VALUE) != 0) {
+                $continuation.label -= Integer.MIN_VALUE;
+                break label_check;
+            }
+        }
+        $continuation = new CheckoutOrderContinuation($completion);
+    }
+
+    Object $result = $continuation.result;           // 上一个挂起点恢复后带回来的结果
+    Object suspended = IntrinsicsKt.getCOROUTINE_SUSPENDED();
+    String token;
+    Order order;
+
+    // 2. 核心状态分发 switch（JVM tableswitch，O(1) 跳转表）
+    switch ($continuation.label) {
+        case 0:
+            ResultKt.throwOnFailure($result);        // 检查入口异常
+            // Spill：把跨越挂起点 1 的局部变量 orderId 保存到堆对象字段 L$0
+            $continuation.L$0 = orderId;
+            $continuation.label = 1;                 // 推进状态机到下一阶段
+            $result = fetchAuthToken($continuation); // 传入自身作为下层续体回调
+            if ($result == suspended) {
+                return suspended;                    // 真正挂起！立刻退出当前线程栈帧
+            }
+            break;
+
+        case 1:
+            orderId = (String) $continuation.L$0;    // 恢复跨越挂起点 1 的局部变量
+            ResultKt.throwOnFailure($result);        // 若 fetchAuthToken 失败，在此原地抛出异常！
+            break;
+
+        case 2:
+            ResultKt.throwOnFailure($result);
+            order = (Order) $result;
+            goto label_step3;
+
+        case 3:
+            ResultKt.throwOnFailure($result);
+            return (Receipt) $result;                // 全部执行完毕，返回最终业务值
+
+        default:
+            throw new IllegalStateException("call to 'resume' before 'invoke' with coroutine");
+    }
+
+    // --- 挂起点 1 恢复后继续执行 ---
+    token = (String) $result;
+    $continuation.L$0 = null;                        // 关键 GC 优化：清空不再使用的引用防内存泄漏！
+    $continuation.label = 2;
+    $result = queryOrder(orderId, token, $continuation);
+    if ($result == suspended) {
+        return suspended;
+    }
+    order = (Order) $result;
+
+label_step3:
+    $continuation.label = 3;
+    $result = submitPayment(order, $continuation);
+    if ($result == suspended) {
+        return suspended;
+    }
+    return (Receipt) $result;
+}
+
+// 编译器生成的内部状态机类
+static final class CheckoutOrderContinuation extends ContinuationImpl {
+    Object L$0;      // Spill 字段：保存跨挂起点的引用型局部变量（基本类型用 I$0 / J$0 / D$0）
+    Object result;   // 暂存下层挂起函数 resumeWith 传回的 Result&lt;Any?&gt;
+    int label;       // 当前状态机阶段编号（高位 bit31 用于重入标志）
+
+    CheckoutOrderContinuation(Continuation completion) { super(completion); }
+
+    @Override
+    protected Object invokeSuspend(Object $result) {
+        this.result = $result;
+        this.label |= Integer.MIN_VALUE;             // 打上重入标记，交还 checkoutOrder()
+        return checkoutOrder(null, this);
+    }
+}</code></pre>
+  </div>
+
+  <div class="callout source">
+    <div class="callout-title">🔍 编译器三大精妙优化细节</div>
+    <ul>
+      <li><strong>单次对象分配（State Machine Reuse）</strong>：借助 <code>label |= Integer.MIN_VALUE</code> 与 <code>instanceof</code> 校验，无论函数内部挂起恢复 3 次还是 100 次（例如在 <code>for</code> 循环中反复调用 <code>delay()</code>），整个函数生命周期只在 <code>label == 0</code> 时 <code>new</code> 一次 <code>ContinuationImpl</code> 实例。</li>
+      <li><strong>自动置空引用防泄漏（Spill Clearing）</strong>：当某个局部引用变量（如上例的 <code>orderId</code>）在后续状态不再被读取时，编译器自动插入 <code>$continuation.L$0 = null</code>，防止长耗时挂起期间状态机意外钉住大对象（如 <code>Bitmap</code>、<code>Activity</code> 或大 JSON 字符串）。</li>
+      <li><strong>尾调用消除（Tail-Call Optimization）</strong>：如果一个 <code>suspend fun</code> 内部仅包含唯一一个位于尾返回位置的挂起调用（如 <code>suspend fun getUser(id: String) = api.getUser(id)</code>），编译器<strong>完全不生成状态机类</strong>，直接将 <code>$completion</code> 透传给 <code>api.getUser(id, $completion)</code>，实现零对象分配。</li>
+    </ul>
+  </div>
+
+  <div class="diagram-card">
+    <svg viewBox="0 0 920 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="CPS 状态机流转与 BaseContinuationImpl.resumeWith 循环驱动图">
+      <defs>
+        <marker id="arr-sky-3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+        </marker>
+        <marker id="arr-amb-3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24" />
+        </marker>
+        <marker id="arr-grn-3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
+        </marker>
+        <marker id="arr-pur-3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#a78bfa" />
+        </marker>
+      </defs>
+
+      <rect x="0" y="0" width="920" height="400" rx="14" fill="#0f172a" />
+      <text x="26" y="34" fill="#f8fafc" font-size="14" font-weight="700" font-family="sans-serif">CPS 挂起状态机执行流转 &amp; BaseContinuationImpl.resumeWith() 蹦床循环</text>
+
+      <!-- State 0 -->
+      <rect x="28" y="60" width="245" height="96" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-width="1.6" />
+      <rect x="40" y="70" width="76" height="22" rx="4" fill="#0284c7" />
+      <text x="78" y="85" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="700" font-family="monospace">label = 0</text>
+      <text x="126" y="85" fill="#bae6fd" font-size="11" font-family="sans-serif">首次进入</text>
+      <text x="40" y="110" fill="#e2e8f0" font-size="11" font-family="monospace">L$0 = orderId; label = 1</text>
+      <text x="40" y="129" fill="#94a3b8" font-size="11" font-family="monospace">call fetchAuthToken(this)</text>
+      <text x="40" y="147" fill="#fbbf24" font-size="10.5" font-family="sans-serif">若返回 SUSPENDED → 释放线程</text>
+
+      <!-- Arrow 0 -> 1 -->
+      <line x1="273" y1="108" x2="334" y2="108" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr-sky-3)" />
+      <text x="303" y="99" text-anchor="middle" fill="#38bdf8" font-size="10" font-family="sans-serif">异步回调</text>
+
+      <!-- State 1 -->
+      <rect x="338" y="60" width="245" height="96" rx="10" fill="#1e293b" stroke="#a78bfa" stroke-width="1.6" />
+      <rect x="350" y="70" width="76" height="22" rx="4" fill="#7c3aed" />
+      <text x="388" y="85" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="700" font-family="monospace">label = 1</text>
+      <text x="436" y="85" fill="#ddd6fe" font-size="11" font-family="sans-serif">恢复挂起点 1</text>
+      <text x="350" y="110" fill="#e2e8f0" font-size="11" font-family="monospace">token = $result; L$0 = null</text>
+      <text x="350" y="129" fill="#94a3b8" font-size="11" font-family="monospace">label = 2; queryOrder(this)</text>
+      <text x="350" y="147" fill="#fbbf24" font-size="10.5" font-family="sans-serif">若返回 SUSPENDED → 释放线程</text>
+
+      <!-- Arrow 1 -> 2 -->
+      <line x1="583" y1="108" x2="644" y2="108" stroke="#a78bfa" stroke-width="2" marker-end="url(#arr-pur-3)" />
+      <text x="613" y="99" text-anchor="middle" fill="#a78bfa" font-size="10" font-family="sans-serif">异步回调</text>
+
+      <!-- State 2/3 -->
+      <rect x="648" y="60" width="245" height="96" rx="10" fill="#1e293b" stroke="#34d399" stroke-width="1.6" />
+      <rect x="660" y="70" width="84" height="22" rx="4" fill="#059669" />
+      <text x="702" y="85" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="700" font-family="monospace">label = 2→3</text>
+      <text x="752" y="85" fill="#a7f3d0" font-size="11" font-family="sans-serif">最终返回</text>
+      <text x="660" y="110" fill="#e2e8f0" font-size="11" font-family="monospace">submitPayment(order, this)</text>
+      <text x="660" y="129" fill="#6ee7b7" font-size="11" font-family="monospace">return Receipt (非挂起值)</text>
+      <text x="660" y="147" fill="#94a3b8" font-size="10.5" font-family="sans-serif">唤醒父 completion 继续向上</text>
+
+      <!-- Suspend Return Bar -->
+      <path d="M 150 156 L 150 198 L 460 198 L 460 156" fill="none" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="5,4" />
+      <rect x="210" y="182" width="196" height="28" rx="6" fill="#451a03" stroke="#fbbf24" stroke-width="1.2" />
+      <text x="308" y="200" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="700" font-family="monospace">return COROUTINE_SUSPENDED</text>
+
+      <!-- Bottom Zone: BaseContinuationImpl.resumeWith while(true) loop -->
+      <rect x="28" y="232" width="865" height="146" rx="10" fill="#162033" stroke="#334155" stroke-width="1.5" />
+      <text x="46" y="256" fill="#34d399" font-size="12.5" font-weight="700" font-family="sans-serif">BaseContinuationImpl.resumeWith() 外层 while(true) 迭代展开（彻底消除递归 StackOverflow）</text>
+
+      <!-- Loop steps -->
+      <rect x="46" y="274" width="185" height="68" rx="8" fill="#0f172a" stroke="#38bdf8" stroke-width="1.3" />
+      <text x="138" y="295" text-anchor="middle" fill="#38bdf8" font-size="11.5" font-weight="700" font-family="monospace">1. current.invokeSuspend()</text>
+      <text x="138" y="314" text-anchor="middle" fill="#cbd5e1" font-size="10.5" font-family="sans-serif">驱动当前层 switch 状态机</text>
+      <text x="138" y="331" text-anchor="middle" fill="#fbbf24" font-size="10" font-family="monospace">== SUSPENDED ? return</text>
+
+      <line x1="231" y1="308" x2="275" y2="308" stroke="#34d399" stroke-width="1.8" marker-end="url(#arr-grn-3)" />
+
+      <rect x="279" y="274" width="185" height="68" rx="8" fill="#0f172a" stroke="#a78bfa" stroke-width="1.3" />
+      <text x="371" y="295" text-anchor="middle" fill="#a78bfa" font-size="11.5" font-weight="700" font-family="monospace">2. releaseIntercepted()</text>
+      <text x="371" y="314" text-anchor="middle" fill="#cbd5e1" font-size="10.5" font-family="sans-serif">当前状态机已执行完</text>
+      <text x="371" y="331" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="sans-serif">归还拦截器缓存的续体</text>
+
+      <line x1="464" y1="308" x2="508" y2="308" stroke="#34d399" stroke-width="1.8" marker-end="url(#arr-grn-3)" />
+
+      <rect x="512" y="274" width="175" height="68" rx="8" fill="#0f172a" stroke="#34d399" stroke-width="1.3" />
+      <text x="599" y="295" text-anchor="middle" fill="#34d399" font-size="11.5" font-weight="700" font-family="monospace">3. completion is Base?</text>
+      <text x="599" y="314" text-anchor="middle" fill="#cbd5e1" font-size="10.5" font-family="sans-serif">若是上层状态机：切换指针</text>
+      <text x="599" y="331" text-anchor="middle" fill="#6ee7b7" font-size="10" font-family="monospace">current = completion (循环!)</text>
+
+      <!-- Loop back arrow -->
+      <path d="M 599 342 L 599 362 L 138 362 L 138 346" fill="none" stroke="#34d399" stroke-width="1.6" marker-end="url(#arr-grn-3)" />
+      <text x="370" y="358" text-anchor="middle" fill="#6ee7b7" font-size="10" font-family="monospace">O(1) 栈深度迭代回溯整条 suspend 调用链</text>
+
+      <line x1="687" y1="308" x2="725" y2="308" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#arr-amb-3)" />
+
+      <rect x="729" y="274" width="146" height="68" rx="8" fill="#064e3b" stroke="#34d399" stroke-width="1.3" />
+      <text x="802" y="295" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700" font-family="monospace">4. 到达顶层协程</text>
+      <text x="802" y="314" text-anchor="middle" fill="#a7f3d0" font-size="10.5" font-family="sans-serif">completion.resumeWith</text>
+      <text x="802" y="331" text-anchor="middle" fill="#e2e8f0" font-size="10" font-family="monospace">AbstractCoroutine 完成</text>
+    </svg>
+    <div class="diagram-caption">图 3-1：Kotlin 编译器生成的 ContinuationImpl 状态机流转与 BaseContinuationImpl.resumeWith() 蹦床循环机制</div>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-3-3">
+  <h2>3.3 BaseContinuationImpl.resumeWith()：外层 while(true) 防栈溢出原理</h2>
+  <p>思考一个极具深度的问题：如果 <code>fun1()</code> 调用 <code>fun2()</code>……嵌套 5000 层 <code>suspend</code> 函数并在最底层挂起，当底层异步回调执行 <code>resumeWith</code> 向上逐层唤醒父状态机时，如果每一层都递归调用 <code>completion.resumeWith(outcome)</code>，JVM 调用栈会瞬间爆掉并抛出 <code>StackOverflowError</code>！</p>
+  <p>Kotlin 标准库 <code>BaseContinuationImpl</code> 用极其优雅的<strong>外层 <code>while (true)</code> 迭代展开（Trampoline 蹦床模式）</strong>彻底根除了这个问题——整条状态机链表无论嵌套多深，恢复回溯时永远只消耗 <strong>1 帧栈深度</strong>：</p>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>kotlin/coroutines/jvm/internal/ContinuationImpl.kt — BaseContinuationImpl 核心源码</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">internal abstract class BaseContinuationImpl(
+    public val completion: Continuation&lt;Any?&gt;?
+) : Continuation&lt;Any?&gt;, CoroutineStackFrame, Serializable {
+
+    // final 修饰：禁止子类重写，强制所有状态机走统一的无递归循环恢复引擎
+    public final override fun resumeWith(result: Result&lt;Any?&gt;) {
+        var current = this
+        var param = result
+        while (true) {
+            probeCoroutineResumed(current)
+            with(current) {
+                val completion = completion!! // 顶层协程（AbstractCoroutine）不继承 BaseContinuationImpl
+                val outcome: Result&lt;Any?&gt; = try {
+                    val outcome = invokeSuspend(param)
+                    // 如果当前层再次真正挂起，立刻 return 释放物理线程！
+                    if (outcome === COROUTINE_SUSPENDED) return
+                    Result.success(outcome)
+                } catch (exception: Throwable) {
+                    // 状态机内部未捕获异常被包装为 Result.failure，沿链表向父层状态机抛回
+                    Result.failure(exception)
+                }
+                releaseIntercepted() // 释放 ContinuationImpl 缓存的 DispatchedContinuation
+                if (completion is BaseContinuationImpl) {
+                    // 核心：不递归调用 completion.resumeWith，而是用循环指针向上推进！
+                    current = completion
+                    param = outcome
+                } else {
+                    // 已抵达调用链最顶层的 AbstractCoroutine（如 StandaloneCoroutine），触发最终完成态
+                    completion.resumeWith(outcome)
+                    return
+                }
+            }
+        }
+    }
+}</code></pre>
+  </div>
+
+  <h3 id="sec-3-3-stacktrace">异步异常堆栈还原（Stacktrace Recovery）的底层黑科技</h3>
+  <p>异步编程最大的痛点之一是异常日志里看不到原始调用链。Kotlin 状态机通过两个机制解决了这一问题：首先，每个生成的 <code>ContinuationImpl</code> 子类都带有编译器注入的 <code>@DebugMetadata(f = "OrderUseCase.kt", l = [17, 18, 19], m = "checkoutOrder")</code> 注解；其次，<code>BaseContinuationImpl</code> 实现了 <code>CoroutineStackFrame</code> 接口（<code>callerFrame</code> 直接指向父 <code>completion</code>）。在 Debug 模式下，当异常沿状态机向上传播时，<code>kotlinx.coroutines</code> 会遍历 <code>callerFrame</code> 链表读取每层的 <code>@DebugMetadata</code> 与当前 <code>label</code>，将跨线程断裂的调用栈重新拼接成完整可读的逻辑堆栈。</p>
+</section>
+
+<section class="doc-section" id="sec-3-4">
+  <h2>3.4 协程启动全链路：从 Lambda 到 Dispatcher 拦截派发</h2>
+  <p>把编译器的 CPS 状态机与运行时的调度器串联起来，只需记住下面这条 3 步黄金调用链（位于 <code>Cancellable.kt</code> 的 <code>startCoroutineCancellable</code>）：</p>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>kotlinx.coroutines/intrinsics/Cancellable.kt — 协程启动三连击</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">internal fun &lt;R, T&gt; (suspend (R) -&gt; T).startCoroutineCancellable(
+    receiver: R,
+    completion: Continuation&lt;T&gt;
+) = runSafely(completion) {
+    // 第 1 步：createCoroutineUnintercepted()
+    //         实例化协程 Lambda 编译生成的 SuspendLambda（它继承自 ContinuationImpl）
+    // 第 2 步：intercepted()
+    //         调用 context[ContinuationInterceptor].interceptContinuation(this)，
+    //         把状态机包装成 DispatchedContinuation（内部持有目标 Dispatcher）
+    // 第 3 步：resumeCancellableWith(Result.success(Unit))
+    //         触发 Dispatcher.dispatch()，将 DispatchedContinuation 投递到目标线程池/Main Looper 执行！
+    createCoroutineUnintercepted(receiver, completion)
+        .intercepted()
+        .resumeCancellableWith(Result.success(Unit))
+}</code></pre>
+  </div>
+
+  <div class="callout warn">
+    <div class="callout-title">⚠️ 性能提醒：高频内层循环勿滥用非尾调用 <code>suspend</code></div>
+    <p>虽然单次 <code>ContinuationImpl</code> 分配非常轻量（约几十字节），但如果你在每秒运行数十万次的像素/音频/排序紧循环里，对每个微小计算都加上非尾调用的 <code>suspend</code>，仍会产生可观的年轻代 GC 分配压力。最佳工程实践是<strong>粗粒度挂起、细粒度同步</strong>：在单次 <code>withContext(Dispatchers.Default)</code> 内执行批量同步循环，仅定期检查 <code>ensureActive()</code> 响应取消。</p>
+  </div>
+</section>
+
+<div class="callout tip">
+  <div class="callout-title">✅ 本章核心速记 / 实践检查清单</div>
+  <ul>
+    <li><strong>CPS 变换本质</strong>：<code>suspend fun f(): T</code> 在字节码中永远变为 <code>Object f(Continuation&lt;T&gt; $completion)</code>，返回值要么是结果 <code>T</code>，要么是挂起哨兵 <code>COROUTINE_SUSPENDED</code>。</li>
+    <li><strong>状态机内存模型</strong>：每个含多挂起点的 <code>suspend</code> 函数仅分配 1 个 <code>ContinuationImpl</code>，跨挂起点变量保存在 <code>L$0/I$0</code> 字段，用完即自动置 <code>null</code> 防泄漏。</li>
+    <li><strong>防栈溢出机制</strong>：<code>BaseContinuationImpl.resumeWith()</code> 通过外层 <code>while(true)</code> 迭代推进 <code>current = completion</code>，深层嵌套恢复始终 O(1) 栈深度。</li>
+    <li><strong>尾调用零开销</strong>：单一尾返回挂起函数直接透传 <code>$completion</code>，不生成任何状态机类。</li>
+  </ul>
+</div>
+
+
+        <nav class="page-pager" aria-label="章节翻页">
+  <a class="pager-card" href="./02-context-structured-concurrency.html"><span class="pager-label">← 上一章</span><span class="pager-title">第 2 章：CoroutineContext 四元素链表与结构化并发 Job 树源码</span></a>
+  <a class="pager-card next" href="./04-cancellable-continuation-timeout.html"><span class="pager-label">下一章 →</span><span class="pager-title">第 4 章：回调桥接、CancellableContinuationImpl 原子状态机与超时控制</span></a>
+</nav>
+
+        <footer class="manual-footer">
+          <p><strong>Kotlin 协程深度技术电子书：从结构化并发、CPS 状态机到 Android 工程排障</strong> · <a href="../index.html" style="color:var(--accent);text-decoration:none;font-weight:700;">返回电子书封面与总目录</a></p>
+          <p>按 <code>⌘K</code> / <code>Ctrl+K</code> 可跨全书 10 章实时检索源码类名、架构图与踩坑点。</p>
+        </footer>
+      </div>
+    </main>
+  </div>
+
+  <div id="search-modal" class="search-modal" role="dialog" aria-modal="true" aria-label="全书搜索">
+    <div class="search-dialog">
+      <div class="search-input-wrap">
+        <span>🔍</span>
+        <input id="search-input" type="text" data-hint="跨全书 10 章实时搜索：ContinuationImpl、CancellableContinuationImpl、CoroutineScheduler、JobSupport、SupervisorJob、flowOn、Mutex、runTest..." placeholder="跨全书 10 章实时搜索：ContinuationImpl、CancellableContinuationImpl、CoroutineScheduler、JobSupport、SupervisorJob、flowOn、Mutex、runTest..." autocomplete="off" />
+        <button id="search-close" class="icon-btn" type="button" style="height:28px;padding:0 10px;font-size:0.78rem;">ESC</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <button id="back-to-top" type="button" aria-label="返回顶部" title="返回顶部">↑</button>
+
+  <script src="../assets/search-index.js"></script>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/extra.js"></script>
+</body>
+</html>

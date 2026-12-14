@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-font="md">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="用 6 状态变迁图透视 JobSupport 完整生命周期与原子状态流转，对比 isActive/ensureActive()/yield() 协作检查点，详解 NonCancellable 安全执行 finally 挂起清理以及切忌复用已 cancel() Scope 的核心规范。" />
+  <title>第 6 章：协作式取消引擎与 JobSupport 生命周期状态机 · Kotlin Coroutines 深度指南</title>
+  <link rel="stylesheet" href="../assets/styles.css" />
+</head>
+<body data-base=".." data-book-id="kotlin-coroutines-manual" data-chapter-slug="06-cooperative-cancellation.html" data-chapter-title="第 6 章：协作式取消引擎与 JobSupport 生命周期状态机">
+  <div id="reading-progress" aria-hidden="true"></div>
+
+  <header class="top-header">
+    <div class="header-left">
+      <button id="menu-btn" class="menu-btn" aria-label="打开书目导航">☰</button>
+      <a class="brand" href="../index.html">
+        <span>Kotlin Coroutines 深度指南</span>
+        <span class="brand-badge">v2.0 电子书版</span>
+      </a>
+      <span class="header-chapter-pill">第 06 / 10 章 · 协作式取消与 Job 状态机</span>
+    </div>
+    <div class="header-right">
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="全书搜索">
+        <span>🔍 <span class="search-text">全书搜索源码 / 踩坑...</span></span>
+        <span class="search-kbd">⌘K</span>
+      </button>
+      <button id="font-toggle" class="icon-btn" type="button" aria-label="调整字号">字号 A</button>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换主题">🌙 暗黑</button>
+    </div>
+  </header>
+
+  <div id="sidebar-overlay" class="sidebar-overlay"></div>
+
+  <div class="layout" id="top">
+    <aside id="sidebar" class="sidebar" aria-label="全书目录与本章大纲">
+      <div class="book-progress-bar">
+        <span>📚 阅读进度</span>
+        <strong id="book-progress-text" data-total="10">已读 0 / 10 章</strong>
+      </div>
+      <ul class="module-nav-list" style="margin-bottom:10px;padding-bottom:8px;"><li><a class="module-nav-link" href="../index.html"><span class="mod-num">📖</span><span>返回电子书封面与总目录</span></a></li></ul>
+      <details class="sidebar-part" open><summary>第一篇：协程核心模型与结构化并发</summary><ul><li data-track-slug="01-coroutines-builders.html"><a class="module-nav-link " href="./01-coroutines-builders.html"><span class="mod-num">01</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">协程模型与启动模式</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="02-context-structured-concurrency.html"><a class="module-nav-link " href="./02-context-structured-concurrency.html"><span class="mod-num">02</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Context 与结构化并发</span><span class="read-check" title="已阅读">✓</span></a></li></ul></details>
+      <details class="sidebar-part" open><summary>第二篇：编译器状态机与调度取消内核</summary><ul><li data-track-slug="03-suspend-cps-bytecode.html"><a class="module-nav-link " href="./03-suspend-cps-bytecode.html"><span class="mod-num">03</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">CPS 变换与字节码</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="04-cancellable-continuation-timeout.html"><a class="module-nav-link " href="./04-cancellable-continuation-timeout.html"><span class="mod-num">04</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">可取消续体与超时内核</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="05-dispatchers-workstealing.html"><a class="module-nav-link " href="./05-dispatchers-workstealing.html"><span class="mod-num">05</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">调度器与工作窃取内核</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="06-cooperative-cancellation.html"><a class="module-nav-link current" href="./06-cooperative-cancellation.html"><span class="mod-num">06</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">协作式取消与 Job 状态机</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="07-exception-supervisor.html"><a class="module-nav-link " href="./07-exception-supervisor.html"><span class="mod-num">07</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">异常传播与 Supervisor</span><span class="read-check" title="已阅读">✓</span></a></li></ul></details>
+      <details class="sidebar-part" open><summary>第三篇：响应式流、并发同步与 Android 排障宝典</summary><ul><li data-track-slug="08-flow-channel-synergy.html"><a class="module-nav-link " href="./08-flow-channel-synergy.html"><span class="mod-num">08</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Flow 冷热流与 Channel</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="09-concurrency-android-jetpack.html"><a class="module-nav-link " href="./09-concurrency-android-jetpack.html"><span class="mod-num">09</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">并发同步与 Jetpack 落地</span><span class="read-check" title="已阅读">✓</span></a></li><li data-track-slug="10-testing-pitfalls-appendix.html"><a class="module-nav-link " href="./10-testing-pitfalls-appendix.html"><span class="mod-num">10</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">测试、排障与 Top 18 坑</span><span class="read-check" title="已阅读">✓</span></a></li></ul></details>
+      <div class="sidebar-section-title" style="margin-top:12px;border-top:1px solid var(--border-color);padding-top:12px;">
+        <span>本章大纲</span>
+        <span>约 12 分钟</span>
+      </div>
+      <ul class="toc-list">
+        <li><a class="toc-link level-h2" href="#sec-6-1">6.1 JobSupport 6 大生命周期状态机源码深潜</a></li>
+        <li><a class="toc-link level-h3" href="#sec-6-1-table">JobSupport 6 大状态属性与内部 _state 对象映射</a></li>
+        <li><a class="toc-link level-h2" href="#sec-6-2">6.2 协作式取消原语：isActive / ensureActive() / yield() 深度对比</a></li>
+        <li><a class="toc-link level-h3" href="#sec-6-2-primitives">四大协作检查点对比表</a></li>
+        <li><a class="toc-link level-h2" href="#sec-6-3">6.3 NonCancellable：在 finally 中安全执行挂起清理的唯一正解</a></li>
+        <li><a class="toc-link level-h2" href="#sec-6-4">6.4 切忌在 cancel() 后复用已取消的 Scope：cancel() vs cancelChildren()</a></li>
+      </ul>
+    </aside>
+
+    <main class="main-content">
+      <div class="content-container">
+        <div class="breadcrumb">
+          <a href="../index.html">📖 全书封面</a>
+          <span>/</span>
+          <span>第 06 章 · 协作式取消与 Job 状态机</span>
+          <span>·</span>
+          <span class="read-time-pill">预计阅读 12 分钟</span>
+        </div>
+
+        <section class="hero module-hero">
+          <div class="hero-tags">
+            <span class="hero-tag">第二篇 · 第 6 章</span>
+            <span class="hero-tag">Kotlin 2.0</span><span class="hero-tag">kotlinx.coroutines 1.9</span><span class="hero-tag">源码级深度剖析</span>
+          </div>
+          <h1>第 6 章：协作式取消引擎与 JobSupport 生命周期状态机</h1>
+          <p class="hero-desc">用 6 状态变迁图透视 JobSupport 完整生命周期与原子状态流转，对比 isActive/ensureActive()/yield() 协作检查点，详解 NonCancellable 安全执行 finally 挂起清理以及切忌复用已 cancel() Scope 的核心规范。</p>
+        </section>
+
+<div class="callout note">
+  <div class="callout-title">❓ 本章核心问题（带着问题读源码）</div>
+  <ol>
+    <li><code>JobSupport</code> 内部的 6 个生命周期状态（<code>New</code> / <code>Active</code> / <code>Completing</code> / <code>Completed</code> / <code>Cancelling</code> / <code>Cancelled</code>）在单一原子字段 <code>_state</code> 上是如何表示与无锁流转的？</li>
+    <li>为什么说协程取消是“协作式”的？纯 CPU 密集计算循环中，<code>isActive</code>、<code>ensureActive()</code> 与 <code>yield()</code> 三者有何性能与语义差异？</li>
+    <li>协程取消进入 <code>finally</code> 代码块时，为什么直接调用普通 <code>suspend</code> 清理函数会立刻失败？<code>withContext(NonCancellable)</code> 的底层原理与使用边界是什么？</li>
+    <li>为什么对一个 <code>CoroutineScope</code> 调用 <code>scope.cancel()</code> 后，再次向它 <code>launch</code> 新任务会静默消失？正确的“重置任务但保留作用域”姿势是什么？</li>
+  </ol>
+</div>
+
+<section class="doc-section" id="sec-6-1">
+  <h2>6.1 JobSupport 6 大生命周期状态机源码深潜</h2>
+  <p>在 <code>kotlinx.coroutines</code> 中，几乎所有协程（<code>StandaloneCoroutine</code>、<code>DeferredCoroutine</code>、<code>ScopeCoroutine</code>）与 <code>Job()</code> / <code>SupervisorJob()</code> 都继承自核心基类 <strong><code>JobSupport</code></strong>。它的整个并发生命周期只靠一个无锁原子引用 <code>private val _state = atomic&lt;Any?&gt;(...)</code> 驱动，涵盖 6 大逻辑状态与 3 个对外只读属性（<code>isActive</code>、<code>isCompleted</code>、<code>isCancelled</code>）：</p>
+
+  <h3 id="sec-6-1-table">JobSupport 6 大状态属性与内部 <code>_state</code> 对象映射</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>逻辑状态</th>
+          <th><code>isActive</code></th>
+          <th><code>isCompleted</code></th>
+          <th><code>isCancelled</code></th>
+          <th><code>_state</code> 内部存储的真实对象</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>New</strong>（仅 <code>LAZY</code> 启动）</td>
+          <td><code>false</code></td>
+          <td><code>false</code></td>
+          <td><code>false</code></td>
+          <td><code>Empty(isActive = false)</code> 或 <code>InactiveNodeList</code></td>
+        </tr>
+        <tr>
+          <td><strong>Active</strong>（运行中）</td>
+          <td><code>true</code></td>
+          <td><code>false</code></td>
+          <td><code>false</code></td>
+          <td><code>Empty(isActive = true)</code> 或 <code>NodeList</code>（挂载了子 Job/完成回调）</td>
+        </tr>
+        <tr>
+          <td><strong>Completing</strong>（等子完成）</td>
+          <td><code>true</code></td>
+          <td><code>false</code></td>
+          <td><code>false</code></td>
+          <td><code>Finishing(rootCause = null, isCompleting = true)</code></td>
+        </tr>
+        <tr>
+          <td><strong>Cancelling</strong>（取消清理中）</td>
+          <td><code>false</code></td>
+          <td><code>false</code></td>
+          <td><code>true</code></td>
+          <td><code>Finishing(rootCause != null)</code>（等待子协程与 <code>finally</code> 执行完毕）</td>
+        </tr>
+        <tr>
+          <td><strong>Cancelled</strong>（取消终态）</td>
+          <td><code>false</code></td>
+          <td><code>true</code></td>
+          <td><code>true</code></td>
+          <td><code>CompletedExceptionally(cause)</code>（不可逆终态！）</td>
+        </tr>
+        <tr>
+          <td><strong>Completed</strong>（正常终态）</td>
+          <td><code>false</code></td>
+          <td><code>true</code></td>
+          <td><code>false</code></td>
+          <td>最终业务值 <code>T</code>（或 <code>Unit</code>，不可逆终态！）</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="diagram-card">
+    <svg viewBox="0 0 920 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="JobSupport 6 大生命周期状态机变迁图">
+      <defs>
+        <marker id="arr-sky-6j" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+        </marker>
+        <marker id="arr-grn-6j" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
+        </marker>
+        <marker id="arr-red-6j" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171" />
+        </marker>
+        <marker id="arr-amb-6j" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24" />
+        </marker>
+      </defs>
+
+      <rect x="0" y="0" width="920" height="380" rx="14" fill="#0f172a" />
+      <text x="26" y="32" fill="#f8fafc" font-size="14" font-weight="700" font-family="sans-serif">JobSupport 6 大生命周期状态变迁与协作取消级联路径（不可逆有向无环图）</text>
+
+      <!-- New State -->
+      <rect x="30" y="76" width="150" height="76" rx="10" fill="#1e293b" stroke="#94a3b8" stroke-width="1.5" />
+      <text x="105" y="102" text-anchor="middle" fill="#e2e8f0" font-size="13" font-weight="700" font-family="monospace">1. New</text>
+      <text x="105" y="122" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-family="sans-serif">LAZY 初始惰性态</text>
+      <text x="105" y="140" text-anchor="middle" fill="#64748b" font-size="10" font-family="monospace">isActive=false</text>
+
+      <!-- Arrow New -> Active -->
+      <line x1="180" y1="114" x2="256" y2="114" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr-sky-6j)" />
+      <text x="218" y="105" text-anchor="middle" fill="#38bdf8" font-size="10" font-family="monospace">start()</text>
+
+      <!-- Active State -->
+      <rect x="260" y="68" width="180" height="92" rx="10" fill="#0c4a6e" stroke="#38bdf8" stroke-width="2" />
+      <text x="350" y="96" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="700" font-family="monospace">2. Active</text>
+      <text x="350" y="117" text-anchor="middle" fill="#bae6fd" font-size="10.5" font-family="sans-serif">默认初始态 · 正常执行</text>
+      <text x="350" y="136" text-anchor="middle" fill="#7dd3fc" font-size="10" font-family="monospace">isActive=true</text>
+      <text x="350" y="151" text-anchor="middle" fill="#cbd5e1" font-size="9.5" font-family="monospace">_state = NodeList</text>
+
+      <!-- Arrow Active -> Completing -->
+      <line x1="440" y1="114" x2="516" y2="114" stroke="#34d399" stroke-width="2" marker-end="url(#arr-grn-6j)" />
+      <text x="478" y="105" text-anchor="middle" fill="#6ee7b7" font-size="10" font-family="sans-serif">自身体完成</text>
+
+      <!-- Completing State -->
+      <rect x="520" y="68" width="174" height="92" rx="10" fill="#172554" stroke="#34d399" stroke-width="1.6" />
+      <text x="607" y="96" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="700" font-family="monospace">3. Completing</text>
+      <text x="607" y="117" text-anchor="middle" fill="#a7f3d0" font-size="10.5" font-family="sans-serif">等待全部子协程结束</text>
+      <text x="607" y="136" text-anchor="middle" fill="#6ee7b7" font-size="10" font-family="monospace">isActive=true</text>
+      <text x="607" y="151" text-anchor="middle" fill="#cbd5e1" font-size="9.5" font-family="monospace">Finishing(completing)</text>
+
+      <!-- Arrow Completing -> Completed -->
+      <line x1="694" y1="114" x2="754" y2="114" stroke="#34d399" stroke-width="2" marker-end="url(#arr-grn-6j)" />
+      <text x="724" y="105" text-anchor="middle" fill="#6ee7b7" font-size="9.5" font-family="sans-serif">子全完</text>
+
+      <!-- Completed State (Final) -->
+      <rect x="758" y="76" width="136" height="76" rx="10" fill="#064e3b" stroke="#10b981" stroke-width="2" />
+      <text x="826" y="102" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="700" font-family="monospace">4. Completed</text>
+      <text x="826" y="122" text-anchor="middle" fill="#a7f3d0" font-size="10.5" font-family="sans-serif">正常不可逆终态</text>
+      <text x="826" y="140" text-anchor="middle" fill="#6ee7b7" font-size="10" font-family="monospace">isCompleted=true</text>
+
+      <!-- Cancellation Arrows -->
+      <!-- New -> Cancelled directly -->
+      <path d="M 105 152 L 105 292 L 754 292" fill="none" stroke="#f87171" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arr-red-6j)" />
+      <text x="230" y="284" text-anchor="middle" fill="#fca5a5" font-size="10" font-family="monospace">New 态直接 cancel() → 跳过 Cancelling 直达 Cancelled</text>
+
+      <!-- Active -> Cancelling -->
+      <line x1="350" y1="160" x2="450" y2="210" stroke="#f87171" stroke-width="2" marker-end="url(#arr-red-6j)" />
+      <text x="355" y="196" fill="#f87171" font-size="10" font-weight="700" font-family="monospace">cancel() / 子异常</text>
+
+      <!-- Completing -> Cancelling -->
+      <line x1="607" y1="160" x2="540" y2="210" stroke="#fbbf24" stroke-width="2" marker-end="url(#arr-amb-6j)" />
+      <text x="625" y="196" fill="#fbbf24" font-size="10" font-weight="700" font-family="sans-serif">等待期间子失败/取消</text>
+
+      <!-- Cancelling State -->
+      <rect x="414" y="212" width="212" height="68" rx="10" fill="#451a03" stroke="#fbbf24" stroke-width="1.8" />
+      <text x="520" y="236" text-anchor="middle" fill="#fde68a" font-size="13" font-weight="700" font-family="monospace">5. Cancelling</text>
+      <text x="520" y="255" text-anchor="middle" fill="#fed7aa" font-size="10.5" font-family="sans-serif">级联取消子协程 + 执行 finally 清理</text>
+      <text x="520" y="271" text-anchor="middle" fill="#fbbf24" font-size="9.5" font-family="monospace">isActive=false · isCancelled=true</text>
+
+      <!-- Cancelling -> Cancelled -->
+      <line x1="626" y1="246" x2="754" y2="246" stroke="#f87171" stroke-width="2" marker-end="url(#arr-red-6j)" />
+      <text x="690" y="238" text-anchor="middle" fill="#fca5a5" font-size="10" font-family="sans-serif">全部子清理完</text>
+
+      <!-- Cancelled State (Final) -->
+      <rect x="758" y="212" width="136" height="92" rx="10" fill="#7f1d1d" stroke="#ef4444" stroke-width="2" />
+      <text x="826" y="242" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="700" font-family="monospace">6. Cancelled</text>
+      <text x="826" y="262" text-anchor="middle" fill="#fecaca" font-size="10.5" font-family="sans-serif">取消不可逆终态</text>
+      <text x="826" y="280" text-anchor="middle" fill="#fca5a5" font-size="10" font-family="monospace">isCompleted=true</text>
+      <text x="826" y="295" text-anchor="middle" fill="#fca5a5" font-size="10" font-family="monospace">isCancelled=true</text>
+
+      <!-- Bottom Note Bar -->
+      <rect x="30" y="324" width="864" height="40" rx="8" fill="#162033" stroke="#334155" />
+      <text x="48" y="349" fill="#cbd5e1" font-size="11" font-family="sans-serif">🔑 终态不可复活铁律：Job 一旦落入 Completed 或 Cancelled 终态即永久锁定。已 cancel() 的 Scope 无法再启动任何新协程，必须改用 cancelChildren()！</text>
+    </svg>
+    <div class="diagram-caption">图 6-1：JobSupport 6 大生命周期状态变迁与取消级联流转图</div>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-6-2">
+  <h2>6.2 协作式取消原语：isActive / ensureActive() / yield() 深度对比</h2>
+  <p>Kotlin 协程的取消完全是<strong>协作式（Cooperative）</strong>的：调用 <code>job.cancel()</code> 不会粗暴杀死正在运行代码的底层线程，而只是通过 CAS 把 <code>JobSupport._state</code> 切换为 <code>Cancelling</code> 并回调注册在 <code>NodeList</code> 中的取消监听器（如 <code>CancellableContinuationImpl</code>）。如果协程正在埋头执行纯 CPU 密集计算（如大图滤镜、解析百万行 CSV）且<strong>从未检查取消状态或调用挂起函数</strong>，它会一直跑到自然结束，页面关闭后仍在后台空转烧电！</p>
+
+  <h3 id="sec-6-2-primitives">四大协作检查点对比表</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>检查原语</th>
+          <th>是否挂起</th>
+          <th>取消时行为</th>
+          <th>底层实现与性能开销</th>
+          <th>最佳使用场景</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>while (isActive)</code></td>
+          <td>否</td>
+          <td>返回 <code>false</code>，优雅跳出循环（不抛异常）</td>
+          <td>读一次 <code>coroutineContext[Job]?.isActive</code>（极低开销）</td>
+          <td>轮询循环、希望在循环退出后直接紧跟收尾逻辑而不走异常路径</td>
+        </tr>
+        <tr>
+          <td><code>ensureActive()</code></td>
+          <td>否</td>
+          <td>若 <code>!isActive</code> 立刻抛出 <code>JobCancellationException</code></td>
+          <td>一行状态判断，极低开销</td>
+          <td>大循环内部快速响应取消、立即中止后续冗余计算</td>
+        </tr>
+        <tr>
+          <td><code>yield()</code></td>
+          <td><strong>是</strong></td>
+          <td>先检查取消（抛异常），再主动将当前续体重新投递到调度器队尾让出线程</td>
+          <td>中等开销（触发一次 <code>Dispatcher.dispatch</code> 重排）</td>
+          <td>在单线程或受限并发视图（如 <code>limitedParallelism(1)</code> / 主线程分片）中做重计算，防止饿死同池其他协程</td>
+        </tr>
+        <tr>
+          <td>标准库挂起函数（<code>delay</code> / <code>withContext</code> / <code>await</code>）</td>
+          <td><strong>是</strong></td>
+          <td>内部挂起点自动检查 <code>CancellableContinuation</code> 并抛 <code>CancellationException</code></td>
+          <td>内置取消联动</td>
+          <td>所有 <code>kotlinx.coroutines</code> 内置挂起函数天然协作可取消</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-6-3">
+  <h2>6.3 NonCancellable：在 finally 中安全执行挂起清理的唯一正解</h2>
+  <p>当一个协程被取消进入 <code>Cancelling</code> 状态并跳转到 <code>finally</code> 代码块时，<code>isActive</code> 已经变为 <code>false</code>。如果你在 <code>finally</code> 中直接调用普通的挂起函数（例如关闭数据库事务 <code>db.rollbackSuspend()</code>、落盘 checkpoint 日志、发送退房报文），这些挂起函数在入口处会瞬间检测到当前 Job 处于 <code>Cancelling</code> 状态，从而<strong>立刻再次抛出 <code>CancellationException</code></strong>，导致清理逻辑半途夭折！</p>
+  <p>解决方案是将 <code>finally</code> 中的短耗时挂起清理代码包裹在 <strong><code>withContext(NonCancellable)</code></strong> 中。<code>NonCancellable</code> 是一个特殊的单例 <code>Job</code> 实现：它的 <code>isActive</code> 恒返回 <code>true</code>、<code>cancel()</code> 为空操作，从而临时赋予清理代码一个不受父取消状态阻断的执行窗口。</p>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-title"><span class="lang-pill lang-kotlin">KOTLIN</span><span>BatchProcessor.kt — ensureActive 协作响应 + NonCancellable 完整清理</span></div>
+      <button class="copy-btn" type="button">复制</button>
+    </div>
+    <pre><code data-lang="kotlin">package com.example.app.sync
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+suspend fun processBatchSafely(items: List&lt;RawItem&gt;, session: SyncSession): Int =
+    withContext(Dispatchers.Default) {
+        var processed = 0
+        try {
+            for (item in items) {
+                // 纯 CPU 计算循环必须主动设检查点，否则页面退出后仍在后台空转耗电！
+                ensureActive()
+                transformHeavyItem(item)
+                processed++
+            }
+            processed
+        } finally {
+            // 关键：协程若因取消进入 finally，直接调 suspend 会瞬间再抛 CancellationException！
+            // 必须使用 withContext(NonCancellable) 确保提交位点与关闭会话完整执行
+            withContext(NonCancellable) {
+                session.commitCheckpointAndClose(processed)
+            }
+        }
+    }</code></pre>
+  </div>
+
+  <div class="callout warn">
+    <div class="callout-title">⚠️ 严禁在业务代码主体或 <code>launch</code> 参数中使用 <code>NonCancellable</code></div>
+    <p><code>NonCancellable</code> 的唯一合法战场就是 <code>finally</code> 块内的<strong>短耗时清理收尾</strong>。绝对不要写 <code>scope.launch(NonCancellable) { ... }</code> 或用它包裹长耗时业务逻辑——那会直接剪断结构化并发的父子关系，制造出无法被任何宿主取消的僵尸协程。</p>
+  </div>
+</section>
+
+<section class="doc-section" id="sec-6-4">
+  <h2>6.4 切忌在 cancel() 后复用已取消的 Scope：cancel() vs cancelChildren()</h2>
+  <p>观察图 6-1 的状态机终态铁律：<strong><code>Job</code> 的 <code>Cancelled</code> 状态是永久不可逆的！</strong>在下拉刷新、实时搜索重置、切换账号或重连 WebSocket 等业务中，许多工程师会随手对一个自定义 <code>CoroutineScope</code> 调用 <code>scope.cancel()</code> 来取消正在进行的旧任务，随后在用户再次点击时继续调用 <code>scope.launch { ... }</code>。</p>
+  <p>结果极其诡异：<strong>新启动的协程不会报错、不会崩溃，但里面的代码一行都不会执行——全部静默蒸发！</strong>原因在于 <code>scope.launch</code> 将新协程挂到已经处于 <code>Cancelled</code> 终态的父 <code>Job</code> 下，新协程在 <code>initParentJob</code> 阶段就被瞬间连带取消。</p>
+
+  <div class="diff-grid">
+    <div class="diff-bad">
+      <div class="code-block">
+        <div class="code-header">
+          <div class="code-title"><span class="lang-pill lang-kotlin">反例 ❌</span><span>scope.cancel() 杀死整个 Scope 导致无法复用</span></div>
+          <button class="copy-btn" type="button">复制</button>
+        </div>
+        <pre><code data-lang="kotlin">class SearchController {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    fun onQueryChanged(q: String) {
+        scope.cancel() // ❌ 永久杀死了 scope 自身的 SupervisorJob！
+        scope.launch { // ❌ 静默取消，永远不会再执行！
+            performSearch(q)
+        }
+    }
+}</code></pre>
+      </div>
+    </div>
+    <div class="diff-good">
+      <div class="code-block">
+        <div class="code-header">
+          <div class="code-title"><span class="lang-pill lang-kotlin">正例 ✅</span><span>使用 cancelChildren() 或持有单个 Job 句柄</span></div>
+          <button class="copy-btn" type="button">复制</button>
+        </div>
+        <pre><code data-lang="kotlin">class SearchController {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    fun onQueryChanged(q: String) {
+        // ✅ 仅取消当前所有运行中的子协程，保持父 SupervisorJob 始终 Active！
+        scope.coroutineContext.cancelChildren()
+        scope.launch {
+            performSearch(q)
+        }
+    }
+
+    // 仅在宿主彻底销毁时才调用 scope.cancel()
+    fun onDestroy() = scope.cancel()
+}</code></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="callout tip">
+  <div class="callout-title">✅ 本章核心速记 / 实践检查清单</div>
+  <ul>
+    <li><strong>6 状态心智模型</strong>：<code>New → Active → Completing → Completed</code>；取消路径经 <code>Cancelling</code>（等子协程与 <code>finally</code> 清理完毕）到达不可逆终态 <code>Cancelled</code>。</li>
+    <li><strong>纯计算循环规范</strong>：凡是耗时超过 10ms 的纯 CPU 循环，必须加入 <code>ensureActive()</code>、<code>while (isActive)</code> 或（在单线程/受限池内）<code>yield()</code>。</li>
+    <li><strong>挂起清理铁律</strong>：<code>finally</code> 内如果调用 <code>suspend</code> 函数做收尾，务必包裹在 <code>withContext(NonCancellable)</code> 中；业务主体严禁滥用 <code>NonCancellable</code>。</li>
+    <li><strong>Scope 复用边界</strong>：取消旧任务保留作用域请用 <code>coroutineContext.cancelChildren()</code>（或取消单个 <code>var searchJob: Job?</code>）；<code>scope.cancel()</code> 只用于宿主彻底销毁。</li>
+  </ul>
+</div>
+
+
+        <nav class="page-pager" aria-label="章节翻页">
+  <a class="pager-card" href="./05-dispatchers-workstealing.html"><span class="pager-label">← 上一章</span><span class="pager-title">第 5 章：Dispatchers 调度器与 CoroutineScheduler Work-Stealing 内核</span></a>
+  <a class="pager-card next" href="./07-exception-supervisor.html"><span class="pager-label">下一章 →</span><span class="pager-title">第 7 章：异常传播机制、SupervisorJob 隔离边界与交互模拟器</span></a>
+</nav>
+
+        <footer class="manual-footer">
+          <p><strong>Kotlin 协程深度技术电子书：从结构化并发、CPS 状态机到 Android 工程排障</strong> · <a href="../index.html" style="color:var(--accent);text-decoration:none;font-weight:700;">返回电子书封面与总目录</a></p>
+          <p>按 <code>⌘K</code> / <code>Ctrl+K</code> 可跨全书 10 章实时检索源码类名、架构图与踩坑点。</p>
+        </footer>
+      </div>
+    </main>
+  </div>
+
+  <div id="search-modal" class="search-modal" role="dialog" aria-modal="true" aria-label="全书搜索">
+    <div class="search-dialog">
+      <div class="search-input-wrap">
+        <span>🔍</span>
+        <input id="search-input" type="text" data-hint="跨全书 10 章实时搜索：ContinuationImpl、CancellableContinuationImpl、CoroutineScheduler、JobSupport、SupervisorJob、flowOn、Mutex、runTest..." placeholder="跨全书 10 章实时搜索：ContinuationImpl、CancellableContinuationImpl、CoroutineScheduler、JobSupport、SupervisorJob、flowOn、Mutex、runTest..." autocomplete="off" />
+        <button id="search-close" class="icon-btn" type="button" style="height:28px;padding:0 10px;font-size:0.78rem;">ESC</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <button id="back-to-top" type="button" aria-label="返回顶部" title="返回顶部">↑</button>
+
+  <script src="../assets/search-index.js"></script>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/extra.js"></script>
+</body>
+</html>
